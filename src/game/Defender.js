@@ -111,9 +111,32 @@ export class InterceptorMissile {
       return;
     }
 
+    // Check if fooled by player Countermeasure Thermal Flares!
+    let aimX = this.target.x;
+    let aimY = this.target.y;
+    if (this.target.activeFlares && this.target.activeFlares.length > 0) {
+      let bestDist = 420;
+      let decoy = null;
+      for (const f of this.target.activeFlares) {
+        const fd = Math.hypot(f.x - this.x, f.y - this.y);
+        if (fd < bestDist) {
+          bestDist = fd;
+          decoy = f;
+        }
+      }
+      if (decoy) {
+        aimX = decoy.x;
+        aimY = decoy.y;
+        if (bestDist < 22) {
+          this.destroy(true);
+          return;
+        }
+      }
+    }
+
     // Lead target guidance tracking
-    const dx = this.target.x - this.x;
-    const dy = this.target.y - this.y;
+    const dx = aimX - this.x;
+    const dy = aimY - this.y;
     const targetAngle = Math.atan2(-dx, dy);
 
     // Smooth homing rotation towards rocket
@@ -175,23 +198,29 @@ export class InterceptorMissile {
 }
 
 export class DefenderBattery {
-  constructor(scene, particles, x, y = 0, firerate = 2.5, missileSpeed = 240) {
+  constructor(scene, particles, x, y = 0, firerate = 2.5, missileSpeed = 240, isNight = false) {
     this.scene = scene;
     this.particles = particles;
     this.x = x;
     this.y = y;
     this.firerate = firerate;
     this.missileSpeed = missileSpeed;
+    this.isNight = isNight;
     this.cooldown = 1.0;
     this.radarRange = 1150;
     this.activeMissiles = [];
     this.isDestroyed = false;
     this.hitRadius = 68;
+    this.sweepTime = Math.random() * 10;
 
     this.mesh = new THREE.Group();
     this.scene.add(this.mesh);
 
     this.buildDefenderMesh();
+    if (isNight) {
+      this.searchlight = this.createSearchlight(0, 122);
+      this.mesh.add(this.searchlight);
+    }
     this.mesh.position.set(this.x, this.y, 0);
 
     // Targeting laser sight line
@@ -284,7 +313,29 @@ export class DefenderBattery {
     }
   }
 
+  createSearchlight(ox, oy) {
+    const pivot = new THREE.Group();
+    const beam = new THREE.Mesh(
+      new THREE.PlaneGeometry(210, 760),
+      new THREE.MeshBasicMaterial({
+        map: mats.searchlightBeamTexture,
+        transparent: true,
+        opacity: 1.0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      })
+    );
+    beam.position.set(0, 380, 0);
+    pivot.add(beam);
+    pivot.position.set(ox, oy, -0.5);
+    return pivot;
+  }
+
   update(dt, rocket) {
+    this.sweepTime += dt;
+    if (this.searchlight && !this.isDestroyed) {
+      this.searchlight.rotation.z = Math.sin(this.sweepTime * 0.85) * 0.72;
+    }
     // Update active missiles
     for (let i = this.activeMissiles.length - 1; i >= 0; i--) {
       const missile = this.activeMissiles[i];
@@ -426,15 +477,16 @@ export class FlakShell {
 
 // Anti-Aircraft Flak / Dual-Barrel Autocannon Defender Turret
 export class AAGunBattery {
-  constructor(scene, particles, x, y = 0, firerate = 2.0, shellSpeed = 520) {
+  constructor(scene, particles, x, y = 0, firerate = 2.0, shellSpeed = 520, isNight = false) {
     this.scene = scene;
     this.particles = particles;
     this.x = x;
     this.y = y;
     this.firerate = firerate;
     this.shellSpeed = shellSpeed;
+    this.isNight = isNight;
     this.radarRange = 1350;
-    this.activeMissiles = []; // shared projectile array interface with DefenderBattery
+    this.activeMissiles = [];
     this.isDestroyed = false;
     this.hitRadius = 56;
     this.turretAngle = Math.PI / 2;
@@ -445,6 +497,21 @@ export class AAGunBattery {
     this.mesh = new THREE.Group();
     this.scene.add(this.mesh);
     this.buildAAGunMesh();
+    if (isNight) {
+      const beam = new THREE.Mesh(
+        new THREE.PlaneGeometry(185, 680),
+        new THREE.MeshBasicMaterial({
+          map: mats.searchlightBeamTexture,
+          transparent: true,
+          opacity: 0.95,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        })
+      );
+      beam.rotation.z = -Math.PI / 2;
+      beam.position.set(356, 0, -0.3);
+      this.barrelPivot.add(beam);
+    }
     this.mesh.position.set(this.x, this.y, 0);
   }
 
@@ -492,7 +559,29 @@ export class AAGunBattery {
     this.mesh.add(this.barrelPivot);
   }
 
+  createSearchlight(ox, oy) {
+    const pivot = new THREE.Group();
+    const beam = new THREE.Mesh(
+      new THREE.PlaneGeometry(210, 760),
+      new THREE.MeshBasicMaterial({
+        map: mats.searchlightBeamTexture,
+        transparent: true,
+        opacity: 1.0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      })
+    );
+    beam.position.set(0, 380, 0);
+    pivot.add(beam);
+    pivot.position.set(ox, oy, -0.5);
+    return pivot;
+  }
+
   update(dt, rocket) {
+    this.sweepTime += dt;
+    if (this.searchlight && !this.isDestroyed) {
+      this.searchlight.rotation.z = Math.sin(this.sweepTime * 0.85) * 0.72;
+    }
     for (let i = this.activeMissiles.length - 1; i >= 0; i--) {
       const s = this.activeMissiles[i];
       s.update(dt);

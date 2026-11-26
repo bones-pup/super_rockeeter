@@ -1,4 +1,5 @@
-import { PART_CATALOG, STAGES } from '../game/Constants.js';
+import { PART_CATALOG, LAUNCHERS, STAGES } from '../game/Constants.js';
+import { progression } from '../game/Progression.js';
 import { sound } from '../engine/Sound.js';
 
 function getPartSVG(partId) {
@@ -26,7 +27,18 @@ function getPartSVG(partId) {
   if (partId === 'b4_sep') {
     return `<svg viewBox="0 0 40 60" width="32" height="44"><rect x="6" y="18" width="28" height="24" fill="#f59e0b" stroke="#111" stroke-width="2"/><rect x="6" y="15" width="28" height="5" fill="#334155"/><rect x="6" y="40" width="28" height="5" fill="#334155"/><rect x="10" y="28" width="20" height="4" fill="#111"/></svg>`;
   }
+  if (partId === 'b5_flare') {
+    return `<svg viewBox="0 0 40 60" width="32" height="44"><rect x="6" y="16" width="28" height="28" fill="#334155" stroke="#111" stroke-width="2"/><circle cx="13" cy="30" r="3.2" fill="#fde047"/><circle cx="20" cy="30" r="3.2" fill="#fde047"/><circle cx="27" cy="30" r="3.2" fill="#fde047"/></svg>`;
+  }
   return `<svg viewBox="0 0 40 60" width="32" height="44"><polygon points="32,8 8,28 8,54 32,42" fill="#d9d9d9" stroke="#111" stroke-width="2"/></svg>`;
+}
+
+function renderStars(count) {
+  let html = '';
+  for (let i = 1; i <= 3; i++) {
+    html += `<span class="${i <= count ? 'star-on' : 'star-off'}">★</span>`;
+  }
+  return html;
 }
 
 export class UIManager {
@@ -45,14 +57,13 @@ export class UIManager {
     `;
 
     this.flashEl = this.container.querySelector('#impact-flash');
-
     this.selectScreen = this.container.querySelector('#screen-select');
     this.buildScreen = this.container.querySelector('#screen-build');
     this.hudScreen = this.container.querySelector('#screen-hud');
     this.resultModal = this.container.querySelector('#modal-result');
 
-    this.renderSelectScreen();
-    this.renderBuildScreen();
+    this.renderSelectScreen('campaign');
+    this.renderBuildScreen('campaign', 'pad', false);
     this.renderHUD();
   }
 
@@ -76,32 +87,96 @@ export class UIManager {
     }, holdMs);
   }
 
-  renderSelectScreen() {
+  renderSelectScreen(mode = 'campaign') {
+    const totalStars = progression.getTotalStars();
+    const maxStars = STAGES.length * 3;
+
+    let bodyHtml = '';
+    if (mode === 'endless') {
+      bodyHtml = `
+        <div class="endless-card">
+          <div class="endless-badge">ENDLESS STRIKE MODE</div>
+          <h2>INFINITE DOWNRANGE ASSAULT</h2>
+          <p>Destroy escalating targets across an infinite landscape. Each target destroyed refills +65% fuel and spawns the next wave farther ahead with Day/Night shifts!</p>
+          <div class="endless-stats">
+            <div>BEST SCORE: <strong>${progression.data.endlessHighScore} PTS</strong></div>
+            <div>BUDGET: <strong>$1,400</strong></div>
+          </div>
+          <button class="btn btn-lg" id="btn-start-endless">🚀 ENTER ENDLESS HANGAR</button>
+        </div>
+      `;
+    } else {
+      bodyHtml = `
+        <div class="stage-list">
+          ${STAGES.map(s => {
+            const stars = progression.getStageStars(s.id);
+            const isNight = s.timeOfDay === 'night';
+            const isMulti = s.targets.length > 1;
+            return `
+              <div class="stage-card" data-id="${s.id}">
+                <div class="stage-num">0${s.id}</div>
+                <div class="stage-info">
+                  <div class="stage-title-row">
+                    <h3>${s.name}</h3>
+                    <div class="stage-badges">
+                      ${isNight ? '<span class="pill-night">🌙 NIGHT OP</span>' : '<span class="pill-day">☀️ DAY</span>'}
+                      ${isMulti ? '<span class="pill-multi">🎯 2x TARGETS</span>' : ''}
+                    </div>
+                  </div>
+                  <p>${s.desc}</p>
+                  <div class="stage-meta">
+                    <span>🎯 ${s.targetLabel} (${s.targetDistance}m)</span>
+                    <span>🛡️ ${s.defenderCount} Defense</span>
+                    <span>💰 ${mode === 'sandbox' ? 'Unlimited' : '$' + s.budget}</span>
+                    ${mode === 'campaign' ? `<span class="stars-row">${renderStars(stars)}</span>` : ''}
+                  </div>
+                </div>
+                <button class="btn btn-select">SELECT</button>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
+
     this.selectScreen.innerHTML = `
       <div class="panel stage-select-panel">
-        <div class="header-badge">SUPER ROCKEETER // 2D THREE.JS</div>
-        <h1 class="title">SELECT MISSION SECTOR</h1>
-        <p class="subtitle">Select a sector, assemble your custom rocket on the blueprint grid, and destroy the target array.</p>
-        
-        <div class="stage-list">
-          ${STAGES.map((s, idx) => `
-            <div class="stage-card ${idx === 0 ? 'selected' : ''}" data-id="${s.id}">
-              <div class="stage-num">0${s.id}</div>
-              <div class="stage-info">
-                <h3>${s.name}</h3>
-                <p>${s.desc}</p>
-                <div class="stage-meta">
-                  <span>🎯 ${s.targetLabel} (${s.targetDistance}m)</span>
-                  <span>🛡️ ${s.defenderCount} SAM</span>
-                  <span>💨 ${s.wind === 0 ? 'Calm' : s.wind > 0 ? '+' + s.wind : s.wind}</span>
-                </div>
-              </div>
-              <button class="btn btn-select">SELECT</button>
-            </div>
-          `).join('')}
+        <div class="menu-top-bar">
+          <div>
+            <div class="header-badge">SUPER ROCKEETER // AEROSPACE COMMAND</div>
+            <h1 class="title">SELECT OPERATION</h1>
+          </div>
+          <div class="star-bank" title="Earn stars in Campaign to unlock Nukes, SRBs & Railgun!">
+            ★ ${totalStars} / ${maxStars}
+          </div>
         </div>
+
+        <div class="mode-tabs">
+          <button class="mode-tab ${mode === 'campaign' ? 'active' : ''}" data-mode="campaign">🎖️ CAMPAIGN</button>
+          <button class="mode-tab ${mode === 'sandbox' ? 'active' : ''}" data-mode="sandbox">🛠️ SANDBOX (FREE)</button>
+          <button class="mode-tab ${mode === 'endless' ? 'active' : ''}" data-mode="endless">♾️ ENDLESS STRIKE</button>
+        </div>
+
+        ${bodyHtml}
       </div>
     `;
+
+    this.selectScreen.querySelectorAll('.mode-tab').forEach(tab => {
+      tab.addEventListener('click', () => {
+        sound.init();
+        sound.playClick();
+        this.onAction('setMode', tab.getAttribute('data-mode'));
+      });
+    });
+
+    const endlessBtn = this.selectScreen.querySelector('#btn-start-endless');
+    if (endlessBtn) {
+      endlessBtn.addEventListener('click', () => {
+        sound.init();
+        sound.playClick();
+        this.onAction('startEndless');
+      });
+    }
 
     this.selectScreen.querySelectorAll('.stage-card').forEach(card => {
       card.addEventListener('click', () => {
@@ -109,46 +184,49 @@ export class UIManager {
         sound.playClick();
         const id = parseInt(card.getAttribute('data-id'));
         this.selectedStage = STAGES.find(s => s.id === id);
-        this.selectScreen.querySelectorAll('.stage-card').forEach(c => c.classList.remove('selected'));
-        card.classList.add('selected');
         this.onAction('selectStage', this.selectedStage);
       });
     });
   }
 
-  renderBuildScreen() {
+  renderBuildScreen(mode = 'campaign', activeLauncherId = 'pad', sandboxNight = false) {
     this.buildScreen.innerHTML = `
       <div class="build-layout">
         <!-- Left: SFS Draggable Parts Palette -->
         <div class="panel build-panel interactive">
           <div class="build-header">
-            <div class="header-badge">BLUEPRINT BUILDER</div>
+            <div class="header-badge">${mode.toUpperCase()} HANGAR</div>
             <h2>DRAG PARTS TO STACK</h2>
-            <p>Drag parts onto the grid. Drag off-grid or right-click a part to delete.</p>
+            <p>Drag onto grid. Drag outside or right-click to delete.</p>
           </div>
 
           <div class="palette-list">
-            ${PART_CATALOG.map(p => `
-              <div class="palette-item" data-part-id="${p.id}">
-                <div class="palette-icon">${getPartSVG(p.id)}</div>
-                <div class="palette-info">
-                  <div class="palette-title">
-                    <span class="part-code ${p.code === 'b4' ? 'part-code-sep' : ''}">${p.code}</span> ${p.name}
-                  </div>
-                  <div class="palette-desc">${p.desc}</div>
-                  <div class="palette-meta">
-                    <span>${p.w}×${p.h}</span>
-                    <span>${p.mass}kg</span>
-                    ${p.fuel ? `<span>${p.fuel}L Fuel</span>` : ''}
-                    ${p.lift ? `<span>+${p.turnSpeed} Turn</span>` : ''}
+            ${PART_CATALOG.map(p => {
+              const unlocked = progression.isPartUnlocked(p, mode);
+              return `
+                <div class="palette-item ${unlocked ? '' : 'locked'}" data-part-id="${p.id}" data-unlocked="${unlocked}">
+                  <div class="palette-icon">${getPartSVG(p.id)}</div>
+                  <div class="palette-info">
+                    <div class="palette-title">
+                      <span class="part-code ${p.code === 'b4' ? 'part-code-sep' : p.code === 'b5' ? 'part-code-flare' : ''}">${p.code}</span>
+                      ${p.name}
+                      <span class="part-price">${unlocked ? (mode === 'sandbox' ? 'FREE' : '$' + p.cost) : `🔒 ${p.unlockStars}★`}</span>
+                    </div>
+                    <div class="palette-desc">${p.desc}</div>
+                    <div class="palette-meta">
+                      <span>${p.w}×${p.h}</span>
+                      <span>${p.mass}kg</span>
+                      ${p.fuel ? `<span>${p.fuel}L</span>` : ''}
+                      ${p.flareCharges ? `<span>${p.flareCharges}x Flares</span>` : ''}
+                    </div>
                   </div>
                 </div>
-              </div>
-            `).join('')}
+              `;
+            }).join('')}
           </div>
 
           <div class="builder-tools">
-            <button class="btn btn-secondary btn-sm" id="btn-symmetry">🪞 Symmetry: ON</button>
+            <button class="btn btn-secondary btn-sm" id="btn-symmetry">🪞 Symmetry: ${this.symmetryOn ? 'ON' : 'OFF'}</button>
             <button class="btn btn-secondary btn-sm" id="btn-clear">🗑️ Clear</button>
           </div>
 
@@ -157,76 +235,124 @@ export class UIManager {
             <button class="btn-chip" data-preset="basic">Basic</button>
             <button class="btn-chip" data-preset="twoStage">2-Stage</button>
             <button class="btn-chip" data-preset="srbDetach">SRB</button>
-            <button class="btn-chip" data-preset="nukeICBM">☢️ Nuke</button>
+            ${progression.isPartUnlocked(PART_CATALOG.find(p => p.id === 'b1_nuke'), mode)
+              ? '<button class="btn-chip" data-preset="nukeICBM">☢️ Nuke</button>'
+              : ''}
           </div>
         </div>
 
-        <!-- Center Hint Pill (pointer-events: none so grid is fully clickable!) -->
         <div class="grid-hint-pill">
           Drag parts onto the blueprint grid • Right-click or drag outside to remove
         </div>
 
-        <!-- Right: Telemetry & Launch -->
+        <!-- Right: Telemetry, Budget & Launch Platform -->
         <div class="panel telemetry-panel interactive">
-          <div>
+          <div class="telemetry-scroll">
             <div class="header-badge">FLIGHT TELEMETRY</div>
             <h3>ROCKET SPECS</h3>
+
+            <div class="budget-box" id="budget-box"></div>
             <div class="telemetry-stats" id="telemetry-box"></div>
             <div class="validation-box" id="validation-box" style="display:none;"></div>
 
+            <!-- Selectable Launch Platform -->
+            <div class="launcher-selector">
+              <div class="launcher-header">LAUNCH PLATFORM</div>
+              <div class="launcher-grid">
+                ${LAUNCHERS.map(l => {
+                  const unlocked = progression.isLauncherUnlocked(l, mode);
+                  const costLabel = mode === 'sandbox' ? '' : (l.cost > 0 ? ` $${l.cost}` : ' Free');
+                  return `
+                    <button class="launcher-btn ${l.id === activeLauncherId ? 'active' : ''} ${unlocked ? '' : 'locked'}" data-launcher="${l.id}" ${unlocked ? '' : 'disabled'}>
+                      ${unlocked ? `${l.short}${costLabel}` : `🔒 ${l.short} (${l.unlockStars}★)`}
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+              <div class="launcher-desc" id="launcher-desc">
+                ${(LAUNCHERS.find(l => l.id === activeLauncherId) || LAUNCHERS[0]).desc}
+              </div>
+            </div>
+
+            ${mode === 'sandbox' ? `
+              <div class="sandbox-toggles">
+                <button class="btn btn-secondary btn-sm" id="btn-sandbox-time" style="width:100%;">
+                  ${sandboxNight ? '🌙 Sandbox Time: NIGHT OP' : '☀️ Sandbox Time: DAYLIGHT'}
+                </button>
+              </div>
+            ` : ''}
+
             <div class="controls-guide">
-              <h4>FLIGHT CONTROLS:</h4>
-              <div class="key-row"><kbd>A</kbd> / <kbd>◀</kbd> Rotate Left</div>
-              <div class="key-row"><kbd>D</kbd> / <kbd>▶</kbd> Rotate Right</div>
-              <div class="key-row"><kbd>SPACE</kbd> / <kbd>W</kbd> Boost Thrusters</div>
-              <div class="key-row"><kbd>E</kbd> Detach Stage Separator</div>
+              <h4>CONTROLS:</h4>
+              <div class="key-row"><kbd>A</kbd>/<kbd>D</kbd> Steer / Aim Rail • <kbd>SPACE</kbd> Boost</div>
+              <div class="key-row"><kbd>E</kbd> Detach Stage • <kbd>F</kbd> Deploy Flares</div>
             </div>
           </div>
 
           <div class="action-row">
-            <button class="btn btn-secondary" id="btn-back-stage">◀ SECTORS</button>
+            <button class="btn btn-secondary" id="btn-back-stage">◀ MENU</button>
             <button class="btn" id="btn-launch-rocket">🚀 LAUNCH</button>
           </div>
         </div>
       </div>
     `;
 
-    // Drag start from palette onto Three.js canvas
     this.buildScreen.querySelectorAll('.palette-item').forEach(el => {
       el.addEventListener('pointerdown', (e) => {
+        if (el.getAttribute('data-unlocked') !== 'true') return;
         e.preventDefault();
-        const partId = el.getAttribute('data-part-id');
         this.onAction('startDragNew', {
-          partId,
+          partId: el.getAttribute('data-part-id'),
           clientX: e.clientX,
           clientY: e.clientY
         });
       });
     });
 
-    // Symmetry toggle
     const symBtn = this.buildScreen.querySelector('#btn-symmetry');
     symBtn.addEventListener('click', () => {
       sound.playClick();
       this.symmetryOn = !this.symmetryOn;
       symBtn.textContent = `🪞 Symmetry: ${this.symmetryOn ? 'ON' : 'OFF'}`;
-      symBtn.classList.toggle('btn-active', this.symmetryOn);
       this.onAction('toggleSymmetry', this.symmetryOn);
     });
 
-    // Clear button
     this.buildScreen.querySelector('#btn-clear').addEventListener('click', () => {
       sound.playClick();
       this.onAction('clearGrid');
     });
 
-    // Preset chips
     this.buildScreen.querySelectorAll('.btn-chip').forEach(btn => {
       btn.addEventListener('click', () => {
         sound.playClick();
         this.onAction('loadPreset', btn.getAttribute('data-preset'));
       });
     });
+
+    const launcherDescEl = this.buildScreen.querySelector('#launcher-desc');
+    this.buildScreen.querySelectorAll('.launcher-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (btn.disabled) return;
+        sound.playClick();
+        const id = btn.getAttribute('data-launcher');
+        const def = LAUNCHERS.find(l => l.id === id);
+        this.buildScreen.querySelectorAll('.launcher-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        if (launcherDescEl && def) launcherDescEl.textContent = def.desc;
+        this.onAction('selectLauncher', id);
+      });
+    });
+
+    const sbTimeBtn = this.buildScreen.querySelector('#btn-sandbox-time');
+    if (sbTimeBtn) {
+      let isNight = sandboxNight;
+      sbTimeBtn.addEventListener('click', () => {
+        sound.playClick();
+        isNight = !isNight;
+        sbTimeBtn.textContent = isNight ? '🌙 Sandbox Time: NIGHT OP' : '☀️ Sandbox Time: DAYLIGHT';
+        this.onAction('toggleSandboxNight', isNight);
+      });
+    }
 
     this.buildScreen.querySelector('#btn-back-stage').addEventListener('click', () => {
       sound.playClick();
@@ -242,43 +368,46 @@ export class UIManager {
     });
   }
 
-  updateBuildTelemetry(stats, itemCount) {
+  updateBuildTelemetry(stats, itemCount, totalCost = 0, budget = Infinity, mode = 'campaign') {
     const box = this.buildScreen.querySelector('#telemetry-box');
+    const budgetBox = this.buildScreen.querySelector('#budget-box');
     const valBox = this.buildScreen.querySelector('#validation-box');
     if (!box) return;
+
+    const overBudget = totalCost > budget;
+    if (budgetBox) {
+      if (mode === 'sandbox') {
+        budgetBox.innerHTML = `<div class="budget-line"><span>BUDGET</span><strong style="color:#38bdf8;">UNLIMITED</strong></div>`;
+      } else {
+        const pct = Math.min(100, (totalCost / budget) * 100);
+        budgetBox.innerHTML = `
+          <div class="budget-line">
+            <span>MISSION BUDGET</span>
+            <strong style="color:${overBudget ? '#f85149' : '#2ea043'};">$${totalCost} / $${budget}</strong>
+          </div>
+          <div class="fuel-bar-wrap" style="height:7px;margin-top:4px;">
+            <div class="fuel-bar-fill" style="width:${pct}%;background:${overBudget ? '#f85149' : '#38bdf8'};"></div>
+          </div>
+        `;
+      }
+    }
 
     const twrColor = stats.twr >= 1.2 ? '#2ea043' : stats.twr >= 0.9 ? '#e3b341' : '#f85149';
 
     box.innerHTML = `
-      <div class="stat-line">
-        <span>Parts Placed</span>
-        <strong>${itemCount}</strong>
-      </div>
-      <div class="stat-line">
-        <span>Active Thrusters</span>
-        <strong>${stats.nozzleCount} Nozzle(s)</strong>
-      </div>
-      <div class="stat-line">
-        <span>Total Mass</span>
-        <strong>${stats.mass} kg</strong>
-      </div>
-      <div class="stat-line">
-        <span>Fuel Capacity</span>
-        <strong style="color:#38bdf8;">${stats.fuel} L</strong>
-      </div>
-      <div class="stat-line">
-        <span>Thrust-to-Weight</span>
-        <strong style="color:${twrColor};">${stats.twr.toFixed(2)} TWR</strong>
-      </div>
-      <div class="stat-line">
-        <span>Turn Authority</span>
-        <strong>${stats.turnSpeed.toFixed(1)} rad/s</strong>
-      </div>
+      <div class="stat-line"><span>Parts / Nozzles</span><strong>${itemCount} / ${stats.nozzleCount}</strong></div>
+      <div class="stat-line"><span>Mass / Fuel</span><strong>${stats.mass}kg • <span style="color:#38bdf8;">${stats.fuel}L</span></strong></div>
+      <div class="stat-line"><span>Thrust-to-Weight</span><strong style="color:${twrColor};">${stats.twr.toFixed(2)} TWR</strong></div>
+      <div class="stat-line"><span>Turn / Flares</span><strong>${stats.turnSpeed.toFixed(1)} • ${stats.flareCharges}x</strong></div>
     `;
 
     if (!stats.valid) {
       valBox.style.display = 'block';
       valBox.textContent = `⚠️ ${stats.error}`;
+      this.launchBtn.disabled = true;
+    } else if (overBudget) {
+      valBox.style.display = 'block';
+      valBox.textContent = `⚠️ Over Budget! Remove parts or switch to cheaper Launcher.`;
       this.launchBtn.disabled = true;
     } else {
       valBox.style.display = 'none';
@@ -298,18 +427,19 @@ export class UIManager {
         </div>
 
         <div class="hud-box radar-box">
-          <div class="hud-label">SECTOR RADAR</div>
+          <div class="hud-label" id="hud-radar-label">SECTOR RADAR</div>
           <div class="radar-track">
             <div class="radar-dot radar-pad" title="Launchpad"></div>
             <div class="radar-dot radar-rocket" id="radar-rocket"></div>
             <div class="radar-dot radar-target" title="Target"></div>
           </div>
-          <div class="target-distance" id="hud-target-dist">TARGET: 1400m</div>
+          <div class="target-distance" id="hud-target-dist">TARGET: 3200m</div>
         </div>
 
         <div class="hud-box telemetry-hud">
           <div>ALTITUDE: <strong id="hud-alt">0m</strong></div>
           <div>SPEED: <strong id="hud-speed">0 km/h</strong></div>
+          <div id="hud-extra-stat" style="color:#fde047;display:none;"></div>
         </div>
       </div>
 
@@ -317,14 +447,20 @@ export class UIManager {
         ⚠️ MISSILE LOCK-ON DETECTED ⚠️
       </div>
 
+      <div class="aim-banner" id="hud-aim-hint" style="display:none;">
+        🎯 AIM LAUNCH RAIL: <kbd>A</kbd> / <kbd>D</kbd> • PRESS <kbd>SPACE</kbd> TO FIRE
+      </div>
+
       <div class="hud-bottom">
         <div class="pill-controls">
           <span><kbd>A</kbd>/<kbd>D</kbd> Steer</span>
           <span><kbd>SPACE</kbd> Boost</span>
           <span><kbd>E</kbd> Detach</span>
+          <span><kbd>F</kbd> Flare</span>
         </div>
 
         <div class="hud-action-buttons interactive">
+          <button class="btn btn-flare" id="btn-hud-flare" style="display:none;">✨ FLARE [F]</button>
           <button class="btn btn-detach" id="btn-hud-detach" style="display:none;">⚡ DETACH [E]</button>
           <button class="btn btn-secondary" id="btn-hud-left">◀</button>
           <button class="btn" id="btn-hud-boost">🔥 BOOST</button>
@@ -345,6 +481,12 @@ export class UIManager {
       this.onAction('detach');
     });
 
+    this.flareBtn = this.hudScreen.querySelector('#btn-hud-flare');
+    this.flareBtn.addEventListener('click', (e) => {
+      e.target.blur();
+      this.onAction('flare');
+    });
+
     const bindHoldBtn = (selector, actionName) => {
       const btn = this.hudScreen.querySelector(selector);
       const onDown = (e) => { e.preventDefault(); this.onAction(actionName, true); };
@@ -361,14 +503,17 @@ export class UIManager {
 
     this.fuelFill = this.hudScreen.querySelector('#hud-fuel-fill');
     this.fuelText = this.hudScreen.querySelector('#hud-fuel-text');
+    this.radarLabel = this.hudScreen.querySelector('#hud-radar-label');
     this.targetDist = this.hudScreen.querySelector('#hud-target-dist');
     this.radarRocket = this.hudScreen.querySelector('#radar-rocket');
     this.hudAlt = this.hudScreen.querySelector('#hud-alt');
     this.hudSpeed = this.hudScreen.querySelector('#hud-speed');
+    this.hudExtraStat = this.hudScreen.querySelector('#hud-extra-stat');
     this.hudWarning = this.hudScreen.querySelector('#hud-warning');
+    this.hudAimHint = this.hudScreen.querySelector('#hud-aim-hint');
   }
 
-  updateHUD(rocket, target, stage, activeMissilesCount) {
+  updateHUD(rocket, target, stage, activeMissilesCount, launcher = null, extra = {}) {
     if (!rocket) return;
 
     const fuelPct = Math.max(0, Math.min(100, (rocket.fuel / rocket.maxFuel) * 100));
@@ -383,15 +528,30 @@ export class UIManager {
     let dirArrow = dx >= 0 ? '▶' : '◀';
     if (dy > 140) dirArrow = dx >= 0 ? '↗' : '↖';
     else if (dy < -140) dirArrow = dx >= 0 ? '↘' : '↙';
+
+    if (extra.totalTargets > 1) {
+      this.radarLabel.textContent = `TARGETS LEFT: ${extra.remainingTargets}/${extra.totalTargets}`;
+    } else {
+      this.radarLabel.textContent = extra.mode === 'endless' ? 'ENDLESS STRIKE RADAR' : 'SECTOR RADAR';
+    }
     this.targetDist.textContent = `${stage.targetLabel.toUpperCase()}: ${dist}m ${dirArrow}`;
 
-    // Show or hide Stage Detach button dynamically
+    if (extra.mode === 'endless') {
+      this.hudExtraStat.style.display = 'block';
+      this.hudExtraStat.textContent = `SCORE: ${extra.endlessScore}`;
+    } else {
+      this.hudExtraStat.style.display = 'none';
+    }
+
     if (this.detachBtn) {
       this.detachBtn.style.display = rocket.separatorCount > 0 ? 'inline-flex' : 'none';
     }
+    if (this.flareBtn) {
+      this.flareBtn.style.display = rocket.flareCharges > 0 ? 'inline-flex' : 'none';
+      this.flareBtn.textContent = `✨ FLARE (${rocket.flareCharges}) [F]`;
+    }
 
-    // Radar dot progress
-    const progress = Math.max(0, Math.min(1, rocket.x / stage.targetDistance));
+    const progress = Math.max(0, Math.min(1, rocket.x / Math.max(1, stage.targetDistance)));
     this.radarRocket.style.left = `${progress * 100}%`;
 
     const speedKmh = Math.round(Math.hypot(rocket.vx, rocket.vy) * 0.36);
@@ -400,16 +560,31 @@ export class UIManager {
     this.hudAlt.textContent = `${alt}m`;
 
     this.hudWarning.style.display = activeMissilesCount > 0 ? 'block' : 'none';
+
+    if (this.hudAimHint) {
+      const showAim = rocket.mountedOnLauncher && launcher && launcher.def.canAim;
+      this.hudAimHint.style.display = showAim ? 'block' : 'none';
+    }
   }
 
-  showResultModal(isWin, stage, reason = '') {
+  showResultModal(isWin, stage, reason = '', meta = {}) {
     this.resultModal.style.display = 'flex';
+    const isEndless = meta.mode === 'endless';
+    const starsHtml = (isWin && meta.mode === 'campaign')
+      ? `<div class="result-stars">${renderStars(meta.stars || 1)}</div>`
+      : '';
+    const scoreHtml = isEndless
+      ? `<div class="endless-result-score">FINAL SCORE: <strong>${meta.endlessScore}</strong> ${meta.isNewRecord ? '🏆 NEW BEST!' : `(Best: ${meta.endlessBest})`}</div>`
+      : '';
+
     this.resultModal.innerHTML = `
       <div class="panel result-panel ${isWin ? 'win-theme' : 'lose-theme'}">
-        <div class="result-badge">${isWin ? 'MISSION ACCOMPLISHED' : 'MISSION FAILED'}</div>
-        <h2 class="result-title">${isWin ? 'TARGET DESTROYED!' : 'ROCKET DESTROYED'}</h2>
+        <div class="result-badge">${isWin ? 'MISSION ACCOMPLISHED' : (isEndless ? 'ENDLESS RUN ENDED' : 'MISSION FAILED')}</div>
+        <h2 class="result-title">${isWin ? 'ALL TARGETS DESTROYED!' : 'ROCKET DESTROYED'}</h2>
+        ${starsHtml}
+        ${scoreHtml}
         <p class="result-desc">
-          ${isWin ? `Target satellite array in ${stage.name} was neutralized!` : reason || 'The rocket was destroyed.'}
+          ${isWin ? `Objective in ${stage.name} neutralized! Total build cost: $${meta.cost || 0}.` : reason || 'The rocket was destroyed.'}
         </p>
 
         <div class="result-actions">

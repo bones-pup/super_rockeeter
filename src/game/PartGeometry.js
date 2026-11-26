@@ -139,6 +139,22 @@ export function createPartMesh(partId, options = {}) {
     const midBar = new THREE.Mesh(new THREE.PlaneGeometry(width * 0.78, 4), darkMat);
     midBar.position.set(0, height / 2, 0.12);
     group.add(midBar);
+  } else if (def.category === 'flare') {
+    // Countermeasure Flare Dispenser Pod
+    const geo = new THREE.PlaneGeometry(width * 0.92, height * 0.86);
+    const mesh = new THREE.Mesh(geo, darkMat);
+    mesh.position.set(0, height / 2, 0);
+    mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), strokeMat));
+    group.add(mesh);
+
+    if (!isGhost) {
+      const tubeMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
+      for (const tx of [-9, 0, 9]) {
+        const tube = new THREE.Mesh(new THREE.CircleGeometry(3.2, 10), tubeMat);
+        tube.position.set(tx, height / 2, 0.12);
+        group.add(tube);
+      }
+    }
   } else if (def.category === 'wing') {
     const shape = new THREE.Shape();
     if (side === 'left') {
@@ -176,6 +192,7 @@ export function getOccupiedCells(item) {
 
 export function analyzeBlueprint(items) {
   let mass = 0;
+  let cost = 0;
   let fuel = 0;
   let thrust = 0;
   let burnRate = 0;
@@ -183,6 +200,7 @@ export function analyzeBlueprint(items) {
   let lift = 0;
   let dragSum = 0;
   let blastBonus = 0;
+  let flareCharges = 0;
   let hasNuke = false;
   let hasHead = false;
   let hasFuel = false;
@@ -201,11 +219,13 @@ export function analyzeBlueprint(items) {
   items.forEach((item, idx) => {
     const def = getPartDef(item.partId);
     mass += def.mass;
+    cost += def.cost || 0;
     fuel += def.fuel;
     turnSpeed += def.turnSpeed;
     lift += def.lift;
     dragSum += def.drag;
     if (def.blastBonus) blastBonus += def.blastBonus;
+    if (def.flareCharges) flareCharges += def.flareCharges;
     if (def.isNuke) hasNuke = true;
 
     if (def.category === 'head') hasHead = true;
@@ -262,6 +282,7 @@ export function analyzeBlueprint(items) {
 
   return {
     mass,
+    cost,
     fuel,
     thrust,
     burnRate: Math.max(8, burnRate),
@@ -269,6 +290,7 @@ export function analyzeBlueprint(items) {
     lift,
     drag: avgDrag,
     blastBonus,
+    flareCharges,
     hasNuke,
     hasHead,
     hasFuel,

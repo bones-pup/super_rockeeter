@@ -2,12 +2,14 @@ import { EngineRenderer } from '../engine/Renderer.js';
 import { ParticleSystem } from '../engine/Particles.js';
 import { BlueprintEditor } from './BlueprintEditor.js';
 import { Rocket } from './Rocket.js';
+import { LaunchPlatform } from './Launcher.js';
 import { DefenderBattery, AAGunBattery } from './Defender.js';
 import { TargetStation } from './Target.js';
-import { STAGES } from './Constants.js';
+import { STAGES, getLauncherDef, getPartDef } from './Constants.js';
 import { UIManager } from '../ui/UI.js';
 import { sound } from '../engine/Sound.js';
 import { terrain } from './Terrain.js';
+import { progression } from './Progression.js';
 
 export const GAME_STATE = {
   SELECT_STAGE: 'SELECT_STAGE',
@@ -22,35 +24,38 @@ export class Game {
     this.canvas = canvas;
     this.uiContainer = uiContainer;
 
-    // Core Systems
     this.renderer = new EngineRenderer(this.canvas);
     this.particles = new ParticleSystem(this.renderer.scene);
+    this.launcher = new LaunchPlatform(this.renderer.scene, this.particles);
     this.rocket = new Rocket(this.renderer.scene, this.particles);
 
-    // Entities
     this.defenders = [];
-    this.target = null;
+    this.targets = [];
     this.currentStage = STAGES[0];
+    this.gameMode = 'campaign'; // 'campaign' | 'sandbox' | 'endless'
+    this.sandboxNight = false;
 
-    // State
+    // Endless Strike state
+    this.endlessScore = 0;
+    this.endlessWave = 1;
+    this.endlessNextX = 2400;
+
     this.state = GAME_STATE.SELECT_STAGE;
     this.lastTime = performance.now();
     this.hitstopTimer = 0;
     this.pendingResult = null;
+    this.lastBuildCost = 0;
 
-    // Input Tracking
     this.inputState = {
       left: false,
       right: false,
       boost: false
     };
 
-    // UI Manager
     this.ui = new UIManager(this.uiContainer, (action, payload) => this.handleUIAction(action, payload));
 
-    // Interactive SFS Blueprint Grid Editor
     this.editor = new BlueprintEditor(this.renderer, this.particles, (stats, items) => {
-      this.ui.updateBuildTelemetry(stats, items.length);
+      this.refreshBuildTelemetry(stats, items.length);
     });
 
     this.setupInputs();
@@ -82,26 +87,23 @@ export class Game {
           this.triggerDetach();
         }
       }
+      if ((code === 'KeyF' || key === 'f') && !e.repeat) {
+        if (this.state === GAME_STATE.PLAYING) {
+          this.triggerFlare();
+        }
+      }
     }, { passive: false });
 
     window.addEventListener('keyup', (e) => {
       const code = e.code;
       const key = e.key ? e.key.toLowerCase() : '';
 
-      if (code === 'KeyA' || key === 'a' || code === 'ArrowLeft') {
-        this.inputState.left = false;
-      }
-      if (code === 'KeyD' || key === 'd' || code === 'ArrowRight') {
-        this.inputState.right = false;
-      }
-      if (code === 'Space' || code === 'KeyW' || code === 'ArrowUp' || key === ' ') {
-        this.inputState.boost = false;
-      }
+      if (code === 'KeyA' || key === 'a' || code === 'ArrowLeft') this.inputState.left = false;
+      if (code === 'KeyD' || key === 'd' || code === 'ArrowRight') this.inputState.right = false;
+      if (code === 'Space' || code === 'KeyW' || code === 'ArrowUp' || key === ' ') this.inputState.boost = false;
     });
 
-    window.addEventListener('blur', () => {
-      this.resetInputs();
-    });
+    window.addEventListener('blur', () => this.resetInputs());
   }
 
   resetInputs() {
@@ -111,9 +113,49 @@ export class Game {
     sound.stopThrust();
   }
 
+  getActiveBudget() {
+    if (this.gameMode === 'sandbox') return Infinity;
+    if (this.gameMode === 'endless') return 1400;
+    return this.currentStage.budget || 1000;
+  }
+
+  refreshBuildTelemetry(stats = this.editor.getStats(), itemCount = this.editor.items.length) {
+    const launcherCost = this.launcher.def.cost || 0;
+    const totalCost = stats.cost + launcherCost;
+    const budget = this.getActiveBudget();
+    this.lastBuildCost = totalCost;
+    this.ui.updateBuildTelemetry(stats, itemCount, totalCost, budget, this.gameMode);
+  }
+
   handleUIAction(action, payload) {
-    if (action === 'selectStage') {
+    if (action === 'setMode') {
+      this.gameMode = payload;
+      this.ui.renderSelectScreen(this.gameMode);
+    } else if (action === 'toggleSandboxNight') {
+      this.sandboxNight = payload;
+      this.renderer.setTimeOfDay(this.sandboxNight ? 'night' : 'day');
+    } else if (action === 'selectStage') {
       this.currentStage = payload;
+      // Ensure launcher is unlocked in campaign mode
+      if (!progression.isLauncherUnlocked(this.launcher.def, this.gameMode)) {
+        this.launcher.setType('pad');
+      }
+      this.enterBuildStage();
+    } else if (action === 'startEndless') {
+      this.gameMode = 'endless';
+      this.currentStage = {
+        id: 99,
+        name: 'Endless Strike Operations',
+        targetLabel: 'Endless Target',
+        budget: 1400,
+        timeOfDay: 'day',
+        targetDistance: 2600,
+        targets: [{ type: 'building', x: 2600, yOffset: 0 }],
+        defenderCount: 3,
+        defenderFirerate: 2.8,
+        missileSpeed: 225,
+        wind: 0
+      };
       this.enterBuildStage();
     } else if (action === 'startDragNew') {
       this.editor.startDragNew(payload.partId, payload.clientX, payload.clientY);
@@ -123,6 +165,13 @@ export class Game {
       this.editor.clearAll();
     } else if (action === 'loadPreset') {
       this.editor.loadPreset(payload);
+      this.sanitizeBlueprintForMode();
+    } else if (action === 'selectLauncher') {
+      const lDef = getLauncherDef(payload);
+      if (progression.isLauncherUnlocked(lDef, this.gameMode)) {
+        this.launcher.setType(payload);
+        this.refreshBuildTelemetry();
+      }
     } else if (action === 'setBoost') {
       if (payload) sound.init();
       this.inputState.boost = payload;
@@ -132,6 +181,8 @@ export class Game {
       this.inputState.right = payload;
     } else if (action === 'detach') {
       this.triggerDetach();
+    } else if (action === 'flare') {
+      this.triggerFlare();
     } else if (action === 'launch' || action === 'retryLaunch') {
       this.startFlight();
     } else if (action === 'backToSelect') {
@@ -154,13 +205,32 @@ export class Game {
     this.resetInputs();
     this.clearLevelEntities();
     this.editor.setActive(false);
+    this.launcher.setVisible(true);
+    this.renderer.setTimeOfDay('day');
     this.renderer.setBlueprintMode(false);
     terrain.configure(1, [], 3200, true);
-    this.renderer.rebuildTerrainMesh(terrain, 3200);
+    this.renderer.rebuildTerrainMesh(terrain, 0);
     this.rocket.mesh.visible = false;
     this.renderer.setTargetZoom(1.0);
     this.renderer.setCameraTarget(0, 180);
+    this.ui.renderSelectScreen(this.gameMode);
     this.ui.showScreen('select');
+  }
+
+  sanitizeBlueprintForMode() {
+    if (this.gameMode === 'sandbox') return;
+    const before = this.editor.items.length;
+    this.editor.items = this.editor.items.filter(item =>
+      progression.isPartUnlocked(getPartDef(item.partId), this.gameMode)
+    );
+    if (this.editor.items.length !== before) {
+      if (this.editor.items.length === 0) {
+        this.editor.loadPreset('basic');
+      } else {
+        this.editor.rebuildMeshes();
+        this.editor.notifyChange();
+      }
+    }
   }
 
   enterBuildStage() {
@@ -168,11 +238,14 @@ export class Game {
     this.resetInputs();
     this.clearLevelEntities();
     this.rocket.mesh.visible = false;
+    this.launcher.setVisible(false);
     this.renderer.setBlueprintMode(true);
-    terrain.configure(this.currentStage.id, [], this.currentStage.targetDistance, this.currentStage.targetType !== 'satellite');
-    this.renderer.rebuildTerrainMesh(terrain, this.currentStage.targetDistance);
+    terrain.configure(this.currentStage.id, [], this.currentStage.targetDistance, true);
+    this.renderer.rebuildTerrainMesh(terrain, 0);
     this.editor.setActive(true);
-    this.ui.updateBuildTelemetry(this.editor.getStats(), this.editor.items.length);
+    this.sanitizeBlueprintForMode();
+    this.ui.renderBuildScreen(this.gameMode, this.launcher.def.id, this.sandboxNight);
+    this.refreshBuildTelemetry();
     this.renderer.setTargetZoom(1.0);
     this.renderer.setCameraTarget(0, 200);
     this.renderer.camera.position.set(0, 200, 100);
@@ -181,7 +254,8 @@ export class Game {
 
   startFlight() {
     const stats = this.editor.getStats();
-    if (!stats.valid) return;
+    const totalCost = stats.cost + (this.launcher.def.cost || 0);
+    if (!stats.valid || totalCost > this.getActiveBudget()) return;
 
     if (document.activeElement && typeof document.activeElement.blur === 'function') {
       document.activeElement.blur();
@@ -191,83 +265,124 @@ export class Game {
     this.resetInputs();
     this.clearLevelEntities();
     this.editor.setActive(false);
+    this.launcher.setVisible(true);
+    this.launcher.setAimAngle(this.launcher.def.defaultAngle);
     this.renderer.setBlueprintMode(false);
 
-    // 1. Compute Defender X positions along the sector & generate varied terrain with flat pads!
+    const isNight = this.gameMode === 'sandbox'
+      ? this.sandboxNight
+      : (this.currentStage.timeOfDay === 'night');
+    this.renderer.setTimeOfDay(isNight ? 'night' : 'day');
+
+    // Reset Endless tracking
+    this.endlessScore = 0;
+    this.endlessWave = 1;
+    this.endlessNextX = 2600;
+
+    // 1. Setup Defenders & Terrain Plateaus
+    const stageTargets = this.currentStage.targets || [{ type: 'radar', x: this.currentStage.targetDistance, yOffset: 0 }];
+    const maxTargetX = Math.max(...stageTargets.map(t => t.x));
     const count = this.currentStage.defenderCount;
-    const distStep = (this.currentStage.targetDistance - 650) / (count + 1);
+    const distStep = (maxTargetX - 650) / (count + 1);
     const defenderXs = [];
     for (let i = 0; i < count; i++) {
       defenderXs.push(650 + (i + 1) * distStep);
     }
 
-    const isGroundTarget = this.currentStage.targetType !== 'satellite';
-    terrain.configure(this.currentStage.id, defenderXs, this.currentStage.targetDistance, isGroundTarget);
-    this.renderer.rebuildTerrainMesh(terrain, this.currentStage.targetDistance);
+    const groundTarget = stageTargets.find(t => t.type !== 'satellite');
+    terrain.configure(this.currentStage.id, defenderXs, groundTarget ? groundTarget.x : maxTargetX, !!groundTarget);
+    this.renderer.rebuildTerrainMesh(terrain, 0);
 
-    // 2. Assemble playable rocket from exact blueprint grid items
+    // 2. Assemble Rocket & mount on chosen Launch Platform
     this.rocket.assembleFromBlueprint(this.editor.getBlueprint());
-    this.rocket.reset(0);
+    this.rocket.reset(0, this.launcher);
 
     this.renderer.camera.position.set(100, 200, 100);
     this.renderer.setCameraTarget(100, 200);
+    this.renderer.setTargetZoom(1.0);
 
-    // 3. Setup Target at terrain height (or high orbital altitude for Satellite)
-    const targetGroundY = terrain.getHeight(this.currentStage.targetDistance);
-    const targetSpawnY = isGroundTarget ? targetGroundY : (targetGroundY + this.currentStage.targetY);
-    this.target = new TargetStation(
-      this.renderer.scene,
-      this.particles,
-      this.currentStage.targetDistance,
-      targetSpawnY,
-      this.currentStage.targetType || 'radar'
-    );
+    // 3. Spawn Target(s)
+    for (const tCfg of stageTargets) {
+      const gx = tCfg.x;
+      const gy = tCfg.type === 'satellite' ? (terrain.getHeight(gx) + tCfg.yOffset) : terrain.getHeight(gx);
+      this.targets.push(new TargetStation(this.renderer.scene, this.particles, gx, gy, tCfg.type));
+    }
 
-    // 4. Setup alternating SAM Missile Batteries & AA Flak Gun Turrets on terrain ridges!
+    // 4. Spawn alternating AA Flak Guns & SAM Missile Batteries
     defenderXs.forEach((defX, idx) => {
       const defY = terrain.getHeight(defX);
       const isAAGun = idx % 2 === 0;
       const defender = isAAGun
-        ? new AAGunBattery(
-            this.renderer.scene,
-            this.particles,
-            defX,
-            defY,
-            this.currentStage.defenderFirerate,
-            520 + this.currentStage.id * 25
-          )
-        : new DefenderBattery(
-            this.renderer.scene,
-            this.particles,
-            defX,
-            defY,
-            this.currentStage.defenderFirerate,
-            this.currentStage.missileSpeed
-          );
+        ? new AAGunBattery(this.renderer.scene, this.particles, defX, defY, this.currentStage.defenderFirerate, 520 + this.currentStage.id * 22, isNight)
+        : new DefenderBattery(this.renderer.scene, this.particles, defX, defY, this.currentStage.defenderFirerate, this.currentStage.missileSpeed, isNight);
       this.defenders.push(defender);
     });
 
     this.ui.showScreen('hud');
   }
 
+  // Spawn next Endless Strike wave further downrange on the infinite terrain!
+  spawnNextEndlessWave() {
+    this.endlessWave++;
+    this.endlessScore += 1000;
+    const prevX = this.endlessNextX;
+    this.endlessNextX = prevX + 2400 + this.endlessWave * 250;
+
+    // Refill rocket fuel & flares mid-air as strike reward!
+    this.rocket.fuel = Math.min(this.rocket.maxFuel, this.rocket.fuel + this.rocket.maxFuel * 0.65);
+    this.rocket.flareCharges = Math.min(6, this.rocket.flareCharges + 1);
+
+    const types = ['building', 'radar', 'reactor', 'satellite'];
+    const tType = types[(this.endlessWave - 1) % types.length];
+    const isNight = this.endlessWave % 2 === 0;
+    this.renderer.setTimeOfDay(isNight ? 'night' : 'day');
+
+    const tx = this.endlessNextX;
+    const ty = tType === 'satellite' ? terrain.getHeight(tx) + 850 : terrain.getHeight(tx);
+    this.targets.push(new TargetStation(this.renderer.scene, this.particles, tx, ty, tType));
+
+    // Spawn 2 new defenders ahead
+    for (let i = 1; i <= 2; i++) {
+      const dx = prevX + ((tx - prevX) / 3) * i;
+      const dy = terrain.getHeight(dx);
+      const isAA = (i + this.endlessWave) % 2 === 0;
+      const def = isAA
+        ? new AAGunBattery(this.renderer.scene, this.particles, dx, dy, Math.max(1.4, 2.6 - this.endlessWave * 0.15), 550, isNight)
+        : new DefenderBattery(this.renderer.scene, this.particles, dx, dy, Math.max(1.5, 2.7 - this.endlessWave * 0.15), 240 + this.endlessWave * 10, isNight);
+      this.defenders.push(def);
+    }
+
+    this.currentStage.targetDistance = tx;
+    this.currentStage.targetLabel = `WAVE ${this.endlessWave} TARGET`;
+  }
+
   clearLevelEntities() {
     this.pendingResult = null;
-    if (this.target) {
-      this.target.remove();
-      this.target = null;
-    }
-    for (const d of this.defenders) {
-      d.destroy();
-    }
+    for (const t of this.targets) t.remove();
+    this.targets = [];
+    for (const d of this.defenders) d.destroy();
     this.defenders = [];
     this.particles.clear();
+  }
+
+  getNearestActiveTarget() {
+    let best = null;
+    let bestDist = Infinity;
+    for (const t of this.targets) {
+      if (t.isDestroyed) continue;
+      const d = Math.hypot(t.targetCenter.x - this.rocket.x, t.targetCenter.y - this.rocket.y);
+      if (d < bestDist) {
+        bestDist = d;
+        best = t;
+      }
+    }
+    return best;
   }
 
   loop(currentTime) {
     const dt = Math.min((currentTime - this.lastTime) / 1000, 0.05);
     this.lastTime = currentTime;
 
-    // Hitstop impact freeze frame
     if (this.hitstopTimer > 0) {
       this.hitstopTimer -= dt;
       this.renderer.render();
@@ -279,11 +394,12 @@ export class Game {
       this.editor.update(dt);
     }
 
-    if (this.state === GAME_STATE.PLAYING) {
-      // 1. Rocket physics
-      this.rocket.update(dt, this.inputState, this.currentStage.wind);
+    this.launcher.update(dt);
 
-      // Cloud Piercing Wake: drag realistic swirling mist behind rocket when flying through clouds!
+    if (this.state === GAME_STATE.PLAYING) {
+      this.rocket.update(dt, this.inputState, this.currentStage.wind, this.launcher);
+
+      // Cloud Piercing Wake
       const rocketSpeed = Math.hypot(this.rocket.vx, this.rocket.vy);
       if (!this.rocket.isDestroyed && rocketSpeed > 90 && this.renderer.isPointInCloud(this.rocket.x, this.rocket.y)) {
         if (Math.random() < 0.7) {
@@ -291,18 +407,16 @@ export class Game {
         }
       }
 
-      // Subtle engine rumble micro-shake
       if (this.rocket.isThrusting) {
         const agl = this.rocket.y - terrain.getHeight(this.rocket.x);
         const nearPadBoost = agl < 140 ? 0.55 : 0.18;
         this.renderer.addShake(nearPadBoost * this.rocket.throttle);
       }
 
-      // 2. Defenders & interceptor missiles / AA flak shells
+      // 2. Defenders & Projectiles
       let activeMissilesCount = 0;
       for (const def of this.defenders) {
         def.update(dt, this.rocket);
-        // Only trigger SAM lock-on warning banner for homing missiles (not flak shells)
         if (def instanceof DefenderBattery) {
           activeMissilesCount += def.activeMissiles.length;
         }
@@ -335,7 +449,6 @@ export class Game {
           }
         }
 
-        // Check Direct Impact with Defender Battery (by Player Rocket OR Detached Stage!)
         if (!def.isDestroyed) {
           if (!this.rocket.isDestroyed) {
             const rDist = Math.hypot(this.rocket.x - def.x, this.rocket.y - (def.y + 45));
@@ -358,44 +471,60 @@ export class Game {
         }
       }
 
-      // 3. Target collision (Player Rocket OR Detached Stage!)
-      if (this.target) {
-        this.target.update(dt);
-        let targetHit = this.target.checkCollision(this.rocket);
+      // 3. Multi-Target Collision (Player Rocket OR Detached Stage!)
+      for (const target of this.targets) {
+        if (target.isDestroyed) continue;
+        target.update(dt);
 
-        if (!targetHit && !this.target.isDestroyed) {
+        const hitByRocket = target.checkCollision(this.rocket);
+        let hitByStage = false;
+        if (!hitByRocket) {
           for (const ds of this.rocket.detachedStages) {
             if (ds.isDead) continue;
-            const tDist = Math.hypot(ds.x - this.target.targetCenter.x, ds.y - this.target.targetCenter.y);
-            if (tDist < (this.target.hitRadius + ds.hitRadius)) {
+            const tDist = Math.hypot(ds.x - target.targetCenter.x, ds.y - target.targetCenter.y);
+            if (tDist < (target.hitRadius + ds.hitRadius)) {
               ds.isDead = true;
-              targetHit = true;
+              hitByStage = true;
               break;
             }
           }
         }
 
-        if (targetHit) {
-          const isNuke = this.rocket.hasNuke;
-          this.target.destroy();
-          if (!this.rocket.isDestroyed && this.target.checkCollision(this.rocket)) {
+        if (hitByRocket || hitByStage) {
+          const isNuke = hitByRocket && this.rocket.hasNuke;
+          target.destroy();
+
+          if (this.gameMode === 'endless') {
+            // In Endless mode, rocket survives fly-through strike & refills fuel for next wave!
+            this.triggerImpactJuice(12, 'rgba(255, 240, 180, 0.55)', 0.45, 20);
+            this.destroyDefendersInRadius(target.targetCenter.x, target.targetCenter.y, 260);
+            this.spawnNextEndlessWave();
+            break;
+          }
+
+          if (hitByRocket && !this.rocket.isDestroyed) {
             this.rocket.destroy();
           }
+
           if (isNuke) {
             this.destroyDefendersInRadius(this.rocket.x, this.rocket.y, 1150);
+            this.destroyTargetsInRadius(this.rocket.x, this.rocket.y, 820);
             this.renderer.setTargetZoom(0.24);
             this.renderer.setCameraTarget(this.rocket.x, Math.max(580, this.rocket.y + 420));
             this.triggerNukeJuice();
-            this.victory(4000);
           } else {
-            this.destroyDefendersInRadius(this.target.targetCenter.x, this.target.targetCenter.y, 180);
+            this.destroyDefendersInRadius(target.targetCenter.x, target.targetCenter.y, 180);
             this.triggerImpactJuice(14, 'rgba(255, 240, 180, 0.72)', 0.55, 40);
-            this.victory(1200);
           }
         }
       }
 
-      // 4. Crash / stranded check against varied terrain
+      // Check if ALL targets in the sector have been neutralized!
+      if (this.gameMode !== 'endless' && this.targets.length > 0 && this.targets.every(t => t.isDestroyed)) {
+        this.victory();
+      }
+
+      // 4. Crash / stranded check
       const surfaceY = terrain.getHeight(this.rocket.x);
       const padY = surfaceY + (Math.abs(this.rocket.x) < 60 ? 14 : 0) + this.rocket.bottomOffset;
       if (this.rocket.isDestroyed && this.state === GAME_STATE.PLAYING) {
@@ -406,10 +535,10 @@ export class Game {
         Math.hypot(this.rocket.vx, this.rocket.vy) < 12 &&
         this.rocket.y <= padY + 4
       ) {
-        this.gameOver('Fuel depleted before reaching the target.');
+        this.gameOver('Fuel depleted before destroying all targets.');
       }
 
-      // 5. Dynamic velocity look-ahead camera & speed-based zoom (only while actively playing, never overwrite Nuke zoom-out!)
+      // 5. Dynamic camera tracking (never overwrite Nuke zoom-out!)
       if (this.state === GAME_STATE.PLAYING) {
         const speed = Math.hypot(this.rocket.vx, this.rocket.vy);
         const lookAheadX = Math.max(-180, Math.min(260, this.rocket.vx * 0.42));
@@ -418,17 +547,25 @@ export class Game {
           this.rocket.x + 110 + lookAheadX,
           Math.max(200, this.rocket.y + 50 + lookAheadY)
         );
-
         const zoomOut = Math.min(0.32, (speed / 1600) + Math.max(0, (this.rocket.y - 220) / 3000));
         this.renderer.setTargetZoom(1.0 - zoomOut);
       }
 
-      // 6. HUD update
+      // 6. HUD Update
+      const activeTarget = this.getNearestActiveTarget() || { x: this.currentStage.targetDistance, y: 0, targetCenter: { x: this.currentStage.targetDistance, y: 0 } };
+      const remainingTargets = this.targets.filter(t => !t.isDestroyed).length;
       this.ui.updateHUD(
         this.rocket,
-        this.target || { x: this.currentStage.targetDistance, y: 0 },
+        activeTarget,
         this.currentStage,
-        activeMissilesCount
+        activeMissilesCount,
+        this.launcher,
+        {
+          mode: this.gameMode,
+          remainingTargets,
+          totalTargets: this.targets.length,
+          endlessScore: this.endlessScore
+        }
       );
     }
 
@@ -436,7 +573,6 @@ export class Game {
     this.renderer.updateCamera(dt);
     this.renderer.render();
 
-    // Wait until explosion FX (fireballs, shockwaves, debris & smoke) finish before showing Mission Accomplished / Failed!
     if (this.pendingResult) {
       this.pendingResult.elapsed += dt;
       const doneFX = !this.particles.hasActiveExplosionFX();
@@ -446,7 +582,7 @@ export class Game {
       ) {
         const res = this.pendingResult;
         this.pendingResult = null;
-        this.ui.showResultModal(res.isWin, this.currentStage, res.reason);
+        this.ui.showResultModal(res.isWin, this.currentStage, res.reason, res.meta);
       }
     }
 
@@ -455,10 +591,14 @@ export class Game {
 
   triggerDetach() {
     if (this.state !== GAME_STATE.PLAYING) return;
-    const detached = this.rocket.detachStage();
-    if (detached) {
+    if (this.rocket.detachStage()) {
       this.renderer.addShake(3.5);
     }
+  }
+
+  triggerFlare() {
+    if (this.state !== GAME_STATE.PLAYING) return;
+    this.rocket.deployFlares();
   }
 
   destroyDefendersInRadius(bx, by, radius) {
@@ -471,38 +611,38 @@ export class Game {
     }
   }
 
-  // Handle nuclear splash damage when a Thermonuclear Warhead detonates!
+  destroyTargetsInRadius(bx, by, radius) {
+    for (const t of this.targets) {
+      if (t.isDestroyed) continue;
+      const dist = Math.hypot(t.targetCenter.x - bx, t.targetCenter.y - by);
+      if (dist <= radius) {
+        t.destroy();
+      }
+    }
+  }
+
   handleRocketDetonation(failReason) {
     if (this.rocket.hasNuke) {
       this.renderer.setTargetZoom(0.24);
       this.renderer.setCameraTarget(this.rocket.x, Math.max(580, this.rocket.y + 420));
       this.triggerNukeJuice();
-      // Vaporize all Defenders within colossal 1150px nuclear blast wave!
       this.destroyDefendersInRadius(this.rocket.x, this.rocket.y, 1150);
+      this.destroyTargetsInRadius(this.rocket.x, this.rocket.y, 820);
 
-      // Nuke massive 820px splash radius wipes out Target even on near-miss!
-      if (this.target && !this.target.isDestroyed) {
-        const distToTarget = Math.hypot(
-          this.rocket.x - this.target.targetCenter.x,
-          this.rocket.y - this.target.targetCenter.y
-        );
-        if (distToTarget < 820) {
-          this.target.destroy();
-          this.victory(3600);
-          return;
-        }
+      if (this.gameMode !== 'endless' && this.targets.length > 0 && this.targets.every(t => t.isDestroyed)) {
+        this.victory();
+        return;
       }
-      this.gameOver('Thermonuclear warhead detonated before reaching target.', 3600);
+      this.gameOver('Thermonuclear warhead detonated before destroying all targets.');
     } else {
       this.destroyDefendersInRadius(this.rocket.x, this.rocket.y, 150 + this.rocket.blastBonus);
       this.triggerImpactJuice(11, 'rgba(255, 130, 60, 0.55)', 0.5, 20);
-      this.gameOver(failReason, 1200);
+      this.gameOver(failReason);
     }
   }
 
   triggerNukeJuice() {
     this.hitstopTimer = 0.12;
-    // Heavy prolonged seismic ground rumble for nuclear shockwave!
     this.renderer.addShake(52, 58, 1.35);
     this.ui.triggerFlash('rgba(255, 255, 255, 1.0)', 2.1, 280);
   }
@@ -513,12 +653,35 @@ export class Game {
     this.ui.triggerFlash(flashColor, flashDuration, flashHoldMs);
   }
 
+  computeStars() {
+    const fuelPct = this.rocket.maxFuel > 0 ? (this.rocket.fuel / this.rocket.maxFuel) : 0;
+    const budget = this.currentStage.budget || 1000;
+    const costRatio = this.lastBuildCost / budget;
+    let stars = 1;
+    if (fuelPct >= 0.12 || costRatio <= 0.9) stars = 2;
+    if (fuelPct >= 0.22 && costRatio <= 0.85) stars = 3;
+    return stars;
+  }
+
   victory() {
+    if (this.state === GAME_STATE.VICTORY) return;
     this.state = GAME_STATE.VICTORY;
     this.resetInputs();
+
+    const stars = this.gameMode === 'campaign' ? this.computeStars() : 3;
+    if (this.gameMode === 'campaign') {
+      progression.recordStageWin(this.currentStage.id, stars);
+    }
+
     this.pendingResult = {
       isWin: true,
       reason: '',
+      meta: {
+        mode: this.gameMode,
+        stars,
+        cost: this.lastBuildCost,
+        budget: this.getActiveBudget()
+      },
       minWait: 1.5,
       maxWait: this.rocket.hasNuke ? 9.5 : 5.5,
       elapsed: 0
@@ -526,11 +689,24 @@ export class Game {
   }
 
   gameOver(reason) {
+    if (this.state === GAME_STATE.GAME_OVER || this.state === GAME_STATE.VICTORY) return;
     this.state = GAME_STATE.GAME_OVER;
     this.resetInputs();
+
+    let isNewRecord = false;
+    if (this.gameMode === 'endless') {
+      isNewRecord = progression.recordEndlessScore(this.endlessScore);
+    }
+
     this.pendingResult = {
       isWin: false,
       reason,
+      meta: {
+        mode: this.gameMode,
+        endlessScore: this.endlessScore,
+        endlessBest: progression.data.endlessHighScore,
+        isNewRecord
+      },
       minWait: 1.4,
       maxWait: this.rocket.hasNuke ? 9.5 : 5.5,
       elapsed: 0

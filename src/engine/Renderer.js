@@ -47,6 +47,7 @@ export class EngineRenderer {
     this.currentZoom = 1.0;
     this.time = 0;
     this.isBlueprintMode = false;
+    this.isNightMode = false;
 
     // Infinite world streaming trackers
     this.lastTerrainCenterX = 999999;
@@ -89,9 +90,15 @@ export class EngineRenderer {
       if (c.geometry) c.geometry.dispose();
     }
 
-    const farMat = mats.makeVerticalGradientMat('mtnFar', '#9cb8d4', '#7e9fbe', '#b8d4ea', 0.75);
-    const midMat = mats.makeVerticalGradientMat('mtnMid', '#5a7691', '#48627a', '#7c99b5', 0.88);
-    const nearMat = mats.makeVerticalGradientMat('mtnNear', '#324552', '#263640', '#3f5460', 0.96);
+    const farMat = this.isNightMode
+      ? mats.makeVerticalGradientMat('mtnFarNight', '#17263f', '#101b2e', '#1f3354', 0.88)
+      : mats.makeVerticalGradientMat('mtnFar', '#9cb8d4', '#7e9fbe', '#b8d4ea', 0.75);
+    const midMat = this.isNightMode
+      ? mats.makeVerticalGradientMat('mtnMidNight', '#0e182a', '#09111f', '#15243b', 0.94)
+      : mats.makeVerticalGradientMat('mtnMid', '#5a7691', '#48627a', '#7c99b5', 0.88);
+    const nearMat = this.isNightMode
+      ? mats.makeVerticalGradientMat('mtnNearNight', '#080e18', '#050a12', '#0d1726', 0.98)
+      : mats.makeVerticalGradientMat('mtnNear', '#324552', '#263640', '#3f5460', 0.96);
 
     const span = 9000;
     const minX = centerX - span;
@@ -154,10 +161,49 @@ export class EngineRenderer {
     this.stars = new THREE.Points(starGeo, this.starsMat);
     this.scene.add(this.stars);
 
+    // 2b. Low-Altitude Night Starfield + Moon (visible during Night Ops!)
+    const lowStarCount = 260;
+    const lowStarPos = new Float32Array(lowStarCount * 3);
+    const lowStarCol = new Float32Array(lowStarCount * 3);
+    for (let i = 0; i < lowStarCount; i++) {
+      lowStarPos[i * 3] = (Math.random() - 0.5) * 4200;
+      lowStarPos[i * 3 + 1] = 140 + Math.random() * 1150;
+      lowStarPos[i * 3 + 2] = -24;
+      const b = 0.45 + Math.random() * 0.55;
+      lowStarCol[i * 3] = b * 0.88;
+      lowStarCol[i * 3 + 1] = b * 0.94;
+      lowStarCol[i * 3 + 2] = b;
+    }
+    const lowStarGeo = new THREE.BufferGeometry();
+    lowStarGeo.setAttribute('position', new THREE.BufferAttribute(lowStarPos, 3));
+    lowStarGeo.setAttribute('color', new THREE.BufferAttribute(lowStarCol, 3));
+    this.nightStarsMat = new THREE.PointsMaterial({
+      size: 2.0,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.85
+    });
+    this.nightStars = new THREE.Points(lowStarGeo, this.nightStarsMat);
+    this.nightStars.visible = false;
+    this.scene.add(this.nightStars);
+
+    this.moonMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(240, 240),
+      new THREE.MeshBasicMaterial({
+        map: mats.moonTexture,
+        transparent: true,
+        depthWrite: false
+      })
+    );
+    this.moonMesh.position.set(380, 460, -23);
+    this.moonMesh.visible = false;
+    this.scene.add(this.moonMesh);
+
     // 3. Infinite-Wrapping Interactive Volumetric Clouds (Cumulus + High Cirrus)
     this.cloudsGroup = new THREE.Group();
-    const cumulusMat = new THREE.MeshBasicMaterial({
+    this.cumulusMat = new THREE.MeshBasicMaterial({
       map: mats.cloudTexture,
+      color: 0xffffff,
       transparent: true,
       opacity: 0.85,
       depthWrite: false
@@ -166,16 +212,16 @@ export class EngineRenderer {
       const scale = 0.9 + Math.random() * 1.25;
       const w = 290 * scale;
       const h = 115 * scale;
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), cumulusMat);
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), this.cumulusMat);
       const cx = -2200 + i * 240 + (Math.random() - 0.5) * 120;
       const cy = 340 + Math.random() * 680;
-      // Foreground clouds sit IN FRONT of the rocket (z = 3.5 > rocket z = 0) so rocket flies inside them!
       mesh.position.set(cx, cy, 3.5);
       this.cloudsGroup.add(mesh);
       this.clouds.push({ mesh, x: cx, y: cy, w, h, drift: -(4 + Math.random() * 6), interactive: true });
     }
-    const cirrusMat = new THREE.MeshBasicMaterial({
+    this.cirrusMat = new THREE.MeshBasicMaterial({
       map: mats.cloudTexture,
+      color: 0xffffff,
       transparent: true,
       opacity: 0.42,
       depthWrite: false
@@ -184,7 +230,7 @@ export class EngineRenderer {
       const scale = 1.5 + Math.random() * 1.4;
       const w = 340 * scale;
       const h = 65 * scale;
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), cirrusMat);
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), this.cirrusMat);
       const cx = -2200 + i * 380 + (Math.random() - 0.5) * 160;
       const cy = 1400 + Math.random() * 750;
       mesh.position.set(cx, cy, 3.2);
@@ -195,24 +241,6 @@ export class EngineRenderer {
 
     // 4. Initial Mountain Ridges
     this.rebuildMountainsAround(0);
-
-    // 5. Concrete & Steel Launchpad + Gantry Tower at x = 0
-    const padGeo = new THREE.PlaneGeometry(108, 14);
-    const pad = new THREE.Mesh(padGeo, mats.concrete);
-    pad.position.set(0, 7, -3);
-    pad.add(new THREE.LineSegments(new THREE.EdgesGeometry(padGeo), new THREE.LineBasicMaterial({ color: 0x334155 })));
-    this.scene.add(pad);
-
-    const towerGeo = new THREE.PlaneGeometry(12, 108);
-    const tower = new THREE.Mesh(towerGeo, mats.darkMetal);
-    tower.position.set(-56, 54, -3.5);
-    tower.add(new THREE.LineSegments(new THREE.EdgesGeometry(towerGeo), new THREE.LineBasicMaterial({ color: 0x1e293b })));
-    this.scene.add(tower);
-
-    this.beaconMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
-    const beacon = new THREE.Mesh(new THREE.CircleGeometry(3.8, 12), this.beaconMat);
-    beacon.position.set(-56, 112, -2.5);
-    this.scene.add(beacon);
   }
 
   // Check if rocket is flying through a cloud (triggers trailing mist wake!)
@@ -254,7 +282,9 @@ export class EngineRenderer {
     shape.closePath();
 
     const geo = normalizeShapeUVs(new THREE.ShapeGeometry(shape));
-    const groundMat = new THREE.MeshBasicMaterial({ map: mats.groundGradientTexture });
+    const groundMat = new THREE.MeshBasicMaterial({
+      map: this.isNightMode ? mats.nightGroundGradientTexture : mats.groundGradientTexture
+    });
     const terrainMesh = new THREE.Mesh(geo, groundMat);
     terrainMesh.position.z = -5;
     this.terrainGroup.add(terrainMesh);
@@ -262,7 +292,11 @@ export class EngineRenderer {
     const ridgeGeo = new THREE.BufferGeometry().setFromPoints(ridgePoints);
     const ridgeLine = new THREE.Line(
       ridgeGeo,
-      new THREE.LineBasicMaterial({ color: 0x6f8564, transparent: true, opacity: 0.85 })
+      new THREE.LineBasicMaterial({
+        color: this.isNightMode ? 0x2b435c : 0x6f8564,
+        transparent: true,
+        opacity: this.isNightMode ? 0.72 : 0.85
+      })
     );
     this.terrainGroup.add(ridgeLine);
 
@@ -270,11 +304,42 @@ export class EngineRenderer {
     terrainSys.dirty = false;
   }
 
+  setTimeOfDay(timeOfDay) {
+    const nextNight = timeOfDay === 'night';
+    const changed = this.isNightMode !== nextNight;
+    this.isNightMode = nextNight;
+
+    this.skyMat.map = this.isNightMode ? mats.nightSkyGradientTexture : mats.skyGradientTexture;
+    this.skyMat.needsUpdate = true;
+
+    if (this.cumulusMat) {
+      this.cumulusMat.color.setHex(this.isNightMode ? 0x1b2942 : 0xffffff);
+      this.cumulusMat.opacity = this.isNightMode ? 0.48 : 0.85;
+    }
+    if (this.cirrusMat) {
+      this.cirrusMat.color.setHex(this.isNightMode ? 0x142036 : 0xffffff);
+      this.cirrusMat.opacity = this.isNightMode ? 0.30 : 0.42;
+    }
+    if (this.nightStars) {
+      this.nightStars.visible = this.isNightMode && !this.isBlueprintMode;
+    }
+    if (this.moonMesh) {
+      this.moonMesh.visible = this.isNightMode && !this.isBlueprintMode;
+    }
+
+    if (changed) {
+      this.rebuildMountainsAround(this.camera.position.x);
+      this.rebuildTerrainMesh(terrain, this.camera.position.x);
+    }
+  }
+
   setBlueprintMode(enabled) {
     this.isBlueprintMode = enabled;
     this.blueprintBackdrop.visible = enabled;
     this.cloudsGroup.visible = !enabled;
     this.mountainsGroup.visible = !enabled;
+    if (this.nightStars) this.nightStars.visible = this.isNightMode && !enabled;
+    if (this.moonMesh) this.moonMesh.visible = this.isNightMode && !enabled;
   }
 
   onResize() {
@@ -345,10 +410,19 @@ export class EngineRenderer {
       c.mesh.position.x = c.x;
     }
 
-    // Stars emerge above 1300m & track camera infinitely
-    const starVis = Math.max(0.0, Math.min(0.95, (this.camera.position.y - 1300) / 1600));
+    // Stars emerge above 1300m in daytime, or shine brightly everywhere during Night Ops!
+    const starVis = this.isNightMode
+      ? 0.88
+      : Math.max(0.0, Math.min(0.95, (this.camera.position.y - 1300) / 1600));
     this.starsMat.opacity = this.isBlueprintMode ? 0.2 : starVis;
     this.stars.position.x = camX;
+    if (this.nightStars) {
+      this.nightStars.position.x = camX;
+    }
+    if (this.moonMesh) {
+      this.moonMesh.position.x = camX + 380;
+      this.moonMesh.position.y = Math.max(440, this.camera.position.y * 0.72 + 270);
+    }
 
     // Sky backdrop tracks camera infinitely
     this.skyBackdrop.position.x = camX;

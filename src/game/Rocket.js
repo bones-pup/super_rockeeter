@@ -21,8 +21,10 @@ export class Rocket {
     this.mesh.add(this.partsGroup);
     this.mesh.add(this.flamesGroup);
 
-    // Falling detached stages container
+    // Falling detached stages & active thermal decoy flares
     this.detachedStages = [];
+    this.activeFlares = [];
+    this.flareCharges = 0;
 
     // Current active blueprint items
     this.currentItems = [];
@@ -57,6 +59,7 @@ export class Rocket {
     this.isThrusting = false;
     this.isDestroyed = false;
     this.hasLaunched = false;
+    this.mountedOnLauncher = false;
   }
 
   assembleFromBlueprint(items, preserveFuelRatio = false) {
@@ -185,6 +188,11 @@ export class Rocket {
     this.blastBonus = stats.blastBonus;
     this.hasNuke = stats.hasNuke;
     this.separatorCount = stats.separatorCount;
+    if (!preserveFuelRatio) {
+      this.flareCharges = stats.flareCharges;
+    } else {
+      this.flareCharges = Math.min(this.flareCharges, stats.flareCharges);
+    }
   }
 
   /**
@@ -357,18 +365,62 @@ export class Rocket {
     return true;
   }
 
+  deployFlares() {
+    if (this.isDestroyed || this.mountedOnLauncher || this.flareCharges <= 0) return false;
+    this.flareCharges--;
+    sound.playFlare();
+
+    const backAngle = this.angle + Math.PI;
+    for (let i = 0; i < 5; i++) {
+      const spread = (i - 2) * 0.32 + (Math.random() - 0.5) * 0.14;
+      const a = backAngle + spread;
+      const spd = 95 + Math.random() * 80;
+      const fx = this.x;
+      const fy = this.y;
+
+      const mesh = new THREE.Group();
+      const core = new THREE.Mesh(
+        new THREE.CircleGeometry(4.5, 10),
+        new THREE.MeshBasicMaterial({ color: 0xffffff })
+      );
+      const glow = new THREE.Mesh(
+        new THREE.PlaneGeometry(42, 42),
+        new THREE.MeshBasicMaterial({
+          map: mats.flameGlowTexture,
+          color: 0xfff3b0,
+          transparent: true,
+          opacity: 0.95,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        })
+      );
+      mesh.add(core, glow);
+      mesh.position.set(fx, fy, 4.5);
+      this.scene.add(mesh);
+
+      this.activeFlares.push({
+        mesh,
+        x: fx,
+        y: fy,
+        vx: this.vx * 0.65 + (-Math.sin(a)) * spd,
+        vy: this.vy * 0.65 + (Math.cos(a)) * spd,
+        life: 3.4 + Math.random() * 0.6
+      });
+    }
+    return true;
+  }
+
   clearDetachedStages() {
     this.detachedStages.forEach(ds => this.scene.remove(ds.mesh));
     this.detachedStages = [];
+    this.activeFlares.forEach(f => this.scene.remove(f.mesh));
+    this.activeFlares = [];
   }
 
-  reset(startX = 0) {
+  reset(startX = 0, launcher = null) {
     this.clearDetachedStages();
-    this.x = startX;
-    this.y = terrain.getHeight(startX) + 14 + this.bottomOffset;
     this.vx = 0;
     this.vy = 0;
-    this.angle = 0;
     this.angularVelocity = 0;
     this.fuel = this.maxFuel;
     this.throttle = 0;
@@ -377,10 +429,23 @@ export class Rocket {
     this.hasLaunched = false;
     this.mesh.visible = true;
     this.nozzles.forEach(n => { n.flameMesh.visible = false; });
+
+    if (launcher) {
+      this.mountedOnLauncher = true;
+      const t = launcher.getMountTransform(this.bottomOffset);
+      this.x = t.x;
+      this.y = t.y;
+      this.angle = t.angle;
+    } else {
+      this.mountedOnLauncher = false;
+      this.x = startX;
+      this.y = terrain.getHeight(startX) + 14 + this.bottomOffset;
+      this.angle = 0;
+    }
     this.syncMesh();
   }
 
-  update(dt, inputState, wind = 0) {
+  update(dt, inputState, wind = 0, launcher = null) {
     // Always update tumbling detached stages against varied terrain
     for (let i = this.detachedStages.length - 1; i >= 0; i--) {
       const ds = this.detachedStages[i];
@@ -408,7 +473,64 @@ export class Rocket {
       }
     }
 
+    // Update burning thermal decoy flares
+    for (let i = this.activeFlares.length - 1; i >= 0; i--) {
+      const f = this.activeFlares[i];
+      f.life -= dt;
+      f.vy -= 95 * dt;
+      const damp = Math.pow(0.97, dt * 60);
+      f.vx *= damp;
+      f.vy *= damp;
+      f.x += f.vx * dt;
+      f.y += f.vy * dt;
+      f.mesh.position.set(f.x, f.y, 4.5);
+      const flick = 0.8 + Math.random() * 0.45;
+      f.mesh.scale.set(flick, flick, 1);
+
+      if (Math.random() > 0.35) {
+        this.particles.emitSmokePuff(f.x, f.y, 0, 8, 6, 18, 0.55, 0.5, 0xf8fafc, 6);
+      }
+      if (f.life <= 0 || f.y < terrain.getHeight(f.x) + 6) {
+        this.scene.remove(f.mesh);
+        this.activeFlares.splice(i, 1);
+      }
+    }
+
     if (this.isDestroyed) return;
+
+    // Pre-launch mounted state: aim Artillery / Railgun rail with A/D, fire on SPACE!
+    if (this.mountedOnLauncher && launcher) {
+      const turnInput = (inputState.left ? 1 : 0) - (inputState.right ? 1 : 0);
+      if (turnInput !== 0 && launcher.def.canAim) {
+        launcher.adjustAim(turnInput * 1.15 * dt);
+      }
+
+      const t = launcher.getMountTransform(this.bottomOffset);
+      this.x = t.x;
+      this.y = t.y;
+      this.angle = t.angle;
+      this.vx = 0;
+      this.vy = 0;
+      this.syncMesh();
+
+      if (inputState.boost && this.fuel > 0 && this.nozzles.length > 0) {
+        this.mountedOnLauncher = false;
+        this.hasLaunched = true;
+        this.throttle = 0.65;
+
+        // Apply launcher boost kick (Artillery rail / Silo cold-launch / EM Railgun slingshot!)
+        const boost = launcher.def.initialBoost || 0;
+        if (boost > 0) {
+          const forwardX = -Math.sin(this.angle);
+          const forwardY = Math.cos(this.angle);
+          this.vx = forwardX * boost;
+          this.vy = forwardY * boost;
+        }
+        launcher.fireLaunchFX(this.x, this.y);
+      } else {
+        return;
+      }
+    }
 
     const surfaceY = terrain.getHeight(this.x);
     const padBonus = Math.abs(this.x) < 60 ? 14 : 0;

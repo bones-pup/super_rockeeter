@@ -231,6 +231,22 @@ class MaterialLibrary {
     return tex;
   }
 
+  get nightSkyGradientTexture() {
+    if (this._cache.nightSkyTex) return this._cache.nightSkyTex;
+    const tex = makeCanvasTexture(32, 1024, (ctx, w, h) => {
+      const g = ctx.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0.00, '#010205');
+      g.addColorStop(0.45, '#030712');
+      g.addColorStop(0.78, '#081226');
+      g.addColorStop(0.94, '#10203a');
+      g.addColorStop(1.00, '#1c304f');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+    });
+    this._cache.nightSkyTex = tex;
+    return tex;
+  }
+
   get groundGradientTexture() {
     if (this._cache.groundTex) return this._cache.groundTex;
     const tex = makeCanvasTexture(32, 256, (ctx, w, h) => {
@@ -244,6 +260,100 @@ class MaterialLibrary {
       ctx.fillRect(0, 0, w, h);
     });
     this._cache.groundTex = tex;
+    return tex;
+  }
+
+  get nightGroundGradientTexture() {
+    if (this._cache.nightGroundTex) return this._cache.nightGroundTex;
+    const tex = makeCanvasTexture(32, 256, (ctx, w, h) => {
+      const g = ctx.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0.00, '#192633'); // Moonlit nocturnal highland
+      g.addColorStop(0.14, '#111a24'); // Dark topsoil
+      g.addColorStop(0.36, '#0c121a'); // Night rock
+      g.addColorStop(0.68, '#080c12'); // Deep stone
+      g.addColorStop(1.00, '#04060a'); // Bedrock
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+    });
+    this._cache.nightGroundTex = tex;
+    return tex;
+  }
+
+  get moonTexture() {
+    if (this._cache.moonTex) return this._cache.moonTex;
+    const tex = makeCanvasTexture(256, 256, (ctx, w, h) => {
+      const cx = w / 2;
+      const cy = h / 2;
+      // Outer atmospheric moonlight halo
+      const halo = ctx.createRadialGradient(cx, cy, 24, cx, cy, w * 0.48);
+      halo.addColorStop(0.0, 'rgba(210, 232, 255, 0.52)');
+      halo.addColorStop(0.32, 'rgba(147, 197, 253, 0.20)');
+      halo.addColorStop(0.68, 'rgba(96, 165, 250, 0.05)');
+      halo.addColorStop(1.0, 'rgba(59, 130, 246, 0.0)');
+      ctx.fillStyle = halo;
+      ctx.fillRect(0, 0, w, h);
+
+      // Moon disc
+      const discR = 38;
+      const disc = ctx.createRadialGradient(cx - 8, cy - 10, 4, cx, cy, discR);
+      disc.addColorStop(0.0, '#f8fafc');
+      disc.addColorStop(0.65, '#dbeafe');
+      disc.addColorStop(1.0, '#93c5fd');
+      ctx.fillStyle = disc;
+      ctx.beginPath();
+      ctx.arc(cx, cy, discR, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Subtle lunar craters
+      ctx.fillStyle = 'rgba(100, 125, 160, 0.22)';
+      [
+        [cx - 12, cy - 6, 9],
+        [cx + 10, cy + 8, 11],
+        [cx + 12, cy - 12, 6],
+        [cx - 6, cy + 14, 7]
+      ].forEach(([mx, my, mr]) => {
+        ctx.beginPath();
+        ctx.arc(mx, my, mr, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    });
+    this._cache.moonTex = tex;
+    return tex;
+  }
+
+  // Volumetric Night Ops searchlight cone with soft feathered edges & vertical atmospheric falloff
+  get searchlightBeamTexture() {
+    if (this._cache.searchlightTex) return this._cache.searchlightTex;
+    const tex = makeCanvasTexture(256, 512, (ctx, w, h) => {
+      const cx = w / 2;
+      // Draw soft layered volumetric cone from bottom emitter (cx, h) fanning out to top (0..w, 0)
+      for (let y = 0; y < h; y++) {
+        // t = 0 at emitter (bottom), t = 1 at far end (top)
+        const t = 1 - y / h;
+        const halfW = 6 + t * (w * 0.46);
+        // Smooth vertical fade: bright near lamp, fading smoothly to 0 at tip
+        const vAlpha = Math.pow(1 - t, 1.55) * 0.34;
+        if (vAlpha <= 0.001) continue;
+
+        const g = ctx.createLinearGradient(cx - halfW, y, cx + halfW, y);
+        g.addColorStop(0.0, 'rgba(224, 242, 254, 0)');
+        g.addColorStop(0.22, `rgba(254, 249, 195, ${(vAlpha * 0.55).toFixed(4)})`);
+        g.addColorStop(0.5, `rgba(255, 253, 232, ${vAlpha.toFixed(4)})`);
+        g.addColorStop(0.78, `rgba(254, 249, 195, ${(vAlpha * 0.55).toFixed(4)})`);
+        g.addColorStop(1.0, 'rgba(224, 242, 254, 0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(cx - halfW, y, halfW * 2, 1.5);
+      }
+
+      // Bright lamp lens flare right at the emitter base
+      const lamp = ctx.createRadialGradient(cx, h - 6, 1, cx, h - 6, 26);
+      lamp.addColorStop(0.0, 'rgba(255, 255, 245, 0.85)');
+      lamp.addColorStop(0.4, 'rgba(254, 240, 138, 0.35)');
+      lamp.addColorStop(1.0, 'rgba(254, 240, 138, 0.0)');
+      ctx.fillStyle = lamp;
+      ctx.fillRect(cx - 28, h - 34, 56, 34);
+    });
+    this._cache.searchlightTex = tex;
     return tex;
   }
 }

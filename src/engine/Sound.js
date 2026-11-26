@@ -381,6 +381,100 @@ class SoundManager {
     src.stop(t + 0.08);
   }
 
+  // Futuristic Electromagnetic Railgun Launch Discharge
+  playRailgun() {
+    if (this.isMuted || !this.ctx) return;
+    this.init();
+    if (!this.whiteBuffer) this._createNoiseBuffers();
+    const t = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(160, t);
+    osc.frequency.exponentialRampToValueAtTime(1400, t + 0.14);
+    osc.frequency.exponentialRampToValueAtTime(120, t + 0.42);
+    gain.gain.setValueAtTime(0.28, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.48);
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.whiteBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.setValueAtTime(1800, t);
+    const nGain = this.ctx.createGain();
+    nGain.gain.setValueAtTime(0.22, t);
+    nGain.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+    src.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(this.ctx.destination);
+    src.start(t);
+    src.stop(t + 0.38);
+  }
+
+  // Heavy Artillery / Silo Pneumatic Ejection Boom
+  playArtilleryLaunch() {
+    if (this.isMuted || !this.ctx) return;
+    this.init();
+    if (!this.brownBuffer) this._createNoiseBuffers();
+    const t = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(135, t);
+    osc.frequency.exponentialRampToValueAtTime(32, t + 0.32);
+    gain.gain.setValueAtTime(0.48, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.36);
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.38);
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.brownBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(650, t);
+    filter.frequency.exponentialRampToValueAtTime(90, t + 0.45);
+    const nGain = this.ctx.createGain();
+    nGain.gain.setValueAtTime(0.4, t);
+    nGain.gain.exponentialRampToValueAtTime(0.001, t + 0.5);
+    src.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(this.ctx.destination);
+    src.start(t);
+    src.stop(t + 0.52);
+  }
+
+  // Thermal Decoy Flare Dispenser rapid pop-pop-pop!
+  playFlare() {
+    if (this.isMuted || !this.ctx) return;
+    this.init();
+    if (!this.whiteBuffer) this._createNoiseBuffers();
+
+    for (let i = 0; i < 3; i++) {
+      const t = this.ctx.currentTime + i * 0.055;
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.whiteBuffer;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(2400 - i * 250, t);
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.18, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.ctx.destination);
+      src.start(t);
+      src.stop(t + 0.09);
+    }
+  }
+
   playVictory() {
     if (this.isMuted || !this.ctx) return;
     this.init();
