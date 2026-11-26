@@ -12,11 +12,13 @@ import { terrain } from './Terrain.js';
 import { progression } from './Progression.js';
 import { WorldEntityManager } from './WorldEntities.js';
 import { MirvWarhead, SalvoRocket, TrajectoryPreview } from './Ordnance.js';
+import { IronDomeMode } from './IronDomeMode.js';
 
 export const GAME_STATE = {
   SELECT_STAGE: 'SELECT_STAGE',
   BUILD_STAGE: 'BUILD_STAGE',
   PLAYING: 'PLAYING',
+  IRON_DOME: 'IRON_DOME',
   GAME_OVER: 'GAME_OVER',
   VICTORY: 'VICTORY'
 };
@@ -32,10 +34,12 @@ export class Game {
     this.rocket = new Rocket(this.renderer.scene, this.particles);
     this.worldEntities = new WorldEntityManager(this.renderer.scene, this.particles);
     this.trajectoryPreview = new TrajectoryPreview(this.renderer.scene);
+    this.ironDome = new IronDomeMode(this.renderer, this.particles);
 
     this.mirvWarheads = [];
     this.salvoRockets = [];
     this.salvoQueue = [];
+    this.spaceOpType = null; // 'orbital' | 'landing' | null
 
     this.defenders = [];
     this.targets = [];
@@ -117,6 +121,19 @@ export class Game {
     });
 
     window.addEventListener('blur', () => this.resetInputs());
+
+    // Click / tap anywhere in the sky during Iron Dome Mode to fire Tamir Interceptors!
+    this.canvas.addEventListener('pointerdown', (e) => {
+      if (this.state !== GAME_STATE.IRON_DOME) return;
+      sound.init();
+      const rect = this.canvas.getBoundingClientRect();
+      const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      const cam = this.renderer.camera;
+      const wx = cam.position.x + ndcX * ((cam.right - cam.left) / (2 * cam.zoom));
+      const wy = cam.position.y + ndcY * ((cam.top - cam.bottom) / (2 * cam.zoom));
+      this.ironDome.fireAtWorldPos(wx, wy);
+    });
   }
 
   resetInputs() {
@@ -127,7 +144,7 @@ export class Game {
   }
 
   getActiveBudget() {
-    if (this.gameMode === 'sandbox') return Infinity;
+    if (this.gameMode === 'sandbox' || this.gameMode === 'spaceops') return Infinity;
     if (this.gameMode === 'endless') return 1400;
     return this.currentStage.budget || 1000;
   }
@@ -156,6 +173,7 @@ export class Game {
       this.enterBuildStage();
     } else if (action === 'startEndless') {
       this.gameMode = 'endless';
+      this.spaceOpType = null;
       this.currentStage = {
         id: 99,
         name: 'Endless Strike Operations',
@@ -170,6 +188,44 @@ export class Game {
         wind: 0
       };
       this.enterBuildStage();
+    } else if (action === 'startIronDome') {
+      this.startIronDome();
+    } else if (action === 'startSpaceOp') {
+      this.gameMode = 'spaceops';
+      this.spaceOpType = payload; // 'orbital' | 'landing'
+      this.launcher.setType('pad');
+      if (payload === 'orbital') {
+        this.currentStage = {
+          id: 101,
+          name: 'Space Ops: Orbital Satellite Launch',
+          targetLabel: 'ORBIT (2600m ALT)',
+          budget: 9999,
+          timeOfDay: 'day',
+          targetDistance: 2600,
+          targets: [],
+          defenderCount: 0,
+          defenderFirerate: 5,
+          missileSpeed: 200,
+          wind: 0
+        };
+        this.enterBuildStage();
+      } else {
+        this.currentStage = {
+          id: 102,
+          name: 'Space Ops: Propulsive Booster Landing',
+          targetLabel: 'LANDING PAD (0m)',
+          budget: 9999,
+          timeOfDay: 'day',
+          targetDistance: 0,
+          targets: [],
+          defenderCount: 0,
+          defenderFirerate: 5,
+          missileSpeed: 200,
+          wind: 8
+        };
+        this.editor.loadPreset('basic');
+        this.startFlight();
+      }
     } else if (action === 'startDragNew') {
       this.editor.startDragNew(payload.partId, payload.clientX, payload.clientY);
     } else if (action === 'toggleSymmetry') {
@@ -199,11 +255,19 @@ export class Game {
     } else if (action === 'mirvSplit') {
       this.triggerMirvSplit();
     } else if (action === 'launch' || action === 'retryLaunch') {
-      this.startFlight();
+      if (this.gameMode === 'irondome') {
+        this.startIronDome();
+      } else {
+        this.startFlight();
+      }
     } else if (action === 'backToSelect') {
       this.enterSelectStage();
     } else if (action === 'abort' || action === 'backToBuild') {
-      this.enterBuildStage();
+      if (this.gameMode === 'irondome' || this.spaceOpType === 'landing') {
+        this.enterSelectStage();
+      } else {
+        this.enterBuildStage();
+      }
     } else if (action === 'nextStage') {
       const nextIdx = STAGES.findIndex(s => s.id === this.currentStage.id) + 1;
       if (nextIdx < STAGES.length) {
@@ -308,13 +372,19 @@ export class Game {
     terrain.configure(this.currentStage.id, defenderXs, groundTarget ? groundTarget.x : maxTargetX, !!groundTarget);
     this.renderer.rebuildTerrainMesh(terrain, 0);
 
-    // 2. Assemble Rocket & mount on chosen Launch Platform
+    // 2. Assemble Rocket & mount on chosen Launch Platform (or airborne drop for Space Ops Landing!)
     this.rocket.assembleFromBlueprint(this.editor.getBlueprint());
-    this.rocket.reset(0, this.launcher);
-
-    this.renderer.camera.position.set(100, 200, 100);
-    this.renderer.setCameraTarget(100, 200);
-    this.renderer.setTargetZoom(1.0);
+    if (this.gameMode === 'spaceops' && this.spaceOpType === 'landing') {
+      this.rocket.startAirborneDrop(-220, 1220, 44, -125, -0.16);
+      this.renderer.camera.position.set(-160, 1080, 100);
+      this.renderer.setCameraTarget(-160, 1080);
+      this.renderer.setTargetZoom(0.85);
+    } else {
+      this.rocket.reset(0, this.launcher);
+      this.renderer.camera.position.set(100, 200, 100);
+      this.renderer.setCameraTarget(100, 200);
+      this.renderer.setTargetZoom(1.0);
+    }
 
     // 3. Spawn Target(s) (Static Facilities OR Moving Armored Convoy!)
     for (const tCfg of stageTargets) {
@@ -344,9 +414,24 @@ export class Game {
     });
 
     // 5. Populate Living World (Friendly Launch Crew, Enemy Tanks, Trucks, Jeeps, Infantry!)
-    this.worldEntities.populateSector(this.currentStage, defenderXs, isNight);
+    if (this.gameMode !== 'spaceops') {
+      this.worldEntities.populateSector(this.currentStage, defenderXs, isNight);
+    }
 
     this.ui.showScreen('hud');
+  }
+
+  startIronDome() {
+    this.gameMode = 'irondome';
+    this.spaceOpType = null;
+    this.state = GAME_STATE.IRON_DOME;
+    this.resetInputs();
+    this.clearLevelEntities();
+    this.editor.setActive(false);
+    this.rocket.mesh.visible = false;
+    this.launcher.setVisible(false);
+    this.ironDome.start();
+    this.ui.showScreen('irondome');
   }
 
   // Spawn next Endless Strike wave further downrange on the infinite terrain!
@@ -401,6 +486,7 @@ export class Game {
     this.salvoRockets = [];
     this.salvoQueue = [];
     this.trajectoryPreview.hide();
+    this.ironDome.clear();
     this.worldEntities.clear();
     this.particles.clear();
   }
@@ -435,6 +521,29 @@ export class Game {
     }
 
     this.launcher.update(dt);
+
+    if (this.state === GAME_STATE.IRON_DOME) {
+      this.ironDome.update(
+        dt,
+        () => {
+          this.renderer.addShake(14, 18, 6);
+          this.ui.triggerFlash('rgba(248, 81, 73, 0.35)', 0.35, 0);
+        },
+        () => {
+          const isNewRecord = progression.recordIronDomeResult(this.ironDome.score, this.ironDome.wave);
+          this.state = GAME_STATE.GAME_OVER;
+          this.ui.showResultModal(false, { name: 'Iron Dome Air Defense' }, 'City defense grid overwhelmed!', {
+            mode: 'irondome',
+            score: this.ironDome.score,
+            wave: this.ironDome.wave,
+            intercepts: this.ironDome.intercepts,
+            bestScore: progression.data.ironDomeHighScore,
+            isNewRecord
+          });
+        }
+      );
+      this.ui.updateIronDomeHUD(this.ironDome);
+    }
 
     if (this.state === GAME_STATE.PLAYING) {
       const lockTarget = this.getNearestActiveTarget();
@@ -600,8 +709,27 @@ export class Game {
         }
       }
 
+      // Check Space Ops Mission Objectives (Orbital Launch & Propulsive Booster Landing!)
+      if (this.gameMode === 'spaceops' && !this.rocket.isDestroyed) {
+        const curAlt = this.rocket.y - terrain.getHeight(this.rocket.x);
+        if (this.spaceOpType === 'orbital' && curAlt >= 2600 && Math.abs(this.rocket.vx) >= 160) {
+          // Deploy glowing Orbital Satellite right in space!
+          this.targets.push(new TargetStation(this.renderer.scene, this.particles, this.rocket.x + 55, this.rocket.y, 'satellite'));
+          sound.playDetach();
+          progression.recordSpaceOpWin('orbital');
+          this.victory();
+        } else if (this.spaceOpType === 'landing' && this.rocket.hasTouchedDown) {
+          if (Math.abs(this.rocket.x) <= 105) {
+            progression.recordSpaceOpWin('landing');
+            this.victory();
+          } else {
+            this.gameOver(`Landed ${Math.round(Math.abs(this.rocket.x))}m off-pad! Touch down on the Launchpad (0m).`);
+          }
+        }
+      }
+
       // Check if ALL targets in the sector have been neutralized!
-      if (this.gameMode !== 'endless' && this.targets.length > 0 && this.targets.every(t => t.isDestroyed)) {
+      if (this.gameMode !== 'endless' && this.gameMode !== 'spaceops' && this.targets.length > 0 && this.targets.every(t => t.isDestroyed)) {
         this.victory();
       }
 
@@ -658,6 +786,7 @@ export class Game {
         this.launcher,
         {
           mode: this.gameMode,
+          spaceOpType: this.spaceOpType,
           remainingTargets,
           totalTargets: this.targets.length,
           endlessScore: this.endlessScore

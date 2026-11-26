@@ -64,6 +64,7 @@ export class Rocket {
     this.isThrusting = false;
     this.isDestroyed = false;
     this.hasLaunched = false;
+    this.hasTouchedDown = false;
     this.mountedOnLauncher = false;
   }
 
@@ -439,6 +440,7 @@ export class Rocket {
     this.isThrusting = false;
     this.isDestroyed = false;
     this.hasLaunched = false;
+    this.hasTouchedDown = false;
     this.mesh.visible = true;
     this.nozzles.forEach(n => { n.flameMesh.visible = false; });
 
@@ -454,6 +456,25 @@ export class Rocket {
       this.y = terrain.getHeight(startX) + 14 + this.bottomOffset;
       this.angle = 0;
     }
+    this.syncMesh();
+  }
+
+  // Spawn airborne for Space Ops Propulsive Booster Landing!
+  startAirborneDrop(x, y, vx, vy, angle) {
+    this.clearDetachedStages();
+    this.mountedOnLauncher = false;
+    this.hasLaunched = true;
+    this.hasTouchedDown = false;
+    this.isDestroyed = false;
+    this.mesh.visible = true;
+    this.fuel = this.maxFuel;
+    this.throttle = 0;
+    this.x = x;
+    this.y = y;
+    this.vx = vx;
+    this.vy = vy;
+    this.angle = angle;
+    this.angularVelocity = 0;
     this.syncMesh();
   }
 
@@ -695,6 +716,9 @@ export class Rocket {
         this.vy = 0;
         this.vx *= 0.8;
         this.angle *= 0.85;
+        if (this.hasLaunched) {
+          this.hasTouchedDown = true;
+        }
       }
       this.y = padY;
     }

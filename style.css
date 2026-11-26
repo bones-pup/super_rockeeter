@@ -975,3 +975,18 @@ kbd {
 .btn-mirv:hover:not(:disabled) {
   background: #f97316;
 }
+
+#screen-irondome {
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 20px;
+}
+
+.mode-tabs {
+  grid-template-columns: repeat(5, 1fr);
+}
+
+.stage-select-panel {
+  max-height: 92vh;
+  overflow-y: auto;
+}

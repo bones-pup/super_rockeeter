@@ -62,6 +62,7 @@ export class UIManager {
       <div id="screen-select" class="screen interactive"></div>
       <div id="screen-build" class="screen" style="display:none;"></div>
       <div id="screen-hud" class="screen" style="display:none;"></div>
+      <div id="screen-irondome" class="screen" style="display:none;"></div>
       <div id="modal-result" class="modal interactive" style="display:none;"></div>
     `;
 
@@ -69,17 +70,20 @@ export class UIManager {
     this.selectScreen = this.container.querySelector('#screen-select');
     this.buildScreen = this.container.querySelector('#screen-build');
     this.hudScreen = this.container.querySelector('#screen-hud');
+    this.ironDomeScreen = this.container.querySelector('#screen-irondome');
     this.resultModal = this.container.querySelector('#modal-result');
 
     this.renderSelectScreen('campaign');
     this.renderBuildScreen('campaign', 'pad', false);
     this.renderHUD();
+    this.renderIronDomeHUD();
   }
 
   showScreen(name) {
     this.selectScreen.style.display = name === 'select' ? 'flex' : 'none';
     this.buildScreen.style.display = name === 'build' ? 'flex' : 'none';
     this.hudScreen.style.display = name === 'hud' ? 'flex' : 'none';
+    this.ironDomeScreen.style.display = name === 'irondome' ? 'flex' : 'none';
     this.resultModal.style.display = 'none';
   }
 
@@ -112,6 +116,62 @@ export class UIManager {
             <div>BUDGET: <strong>$1,400</strong></div>
           </div>
           <button class="btn btn-lg" id="btn-start-endless">🚀 ENTER ENDLESS HANGAR</button>
+        </div>
+      `;
+    } else if (mode === 'irondome') {
+      bodyHtml = `
+        <div class="endless-card">
+          <div class="endless-badge" style="color:#38bdf8;">AIR DEFENSE COMMAND // NIGHT OPS</div>
+          <h2>🛡️ IRON DOME INTERCEPTOR</h2>
+          <p>Defend the illuminated city skyline from incoming ballistic barrages & splitting MIRV warheads! Click or tap anywhere in the night sky to launch Tamir Interceptors from your twin SAM batteries.</p>
+          <div class="endless-stats">
+            <div>BEST SCORE: <strong>${progression.data.ironDomeHighScore} PTS</strong></div>
+            <div>MAX WAVE: <strong>WAVE ${progression.data.ironDomeMaxWave}</strong></div>
+          </div>
+          <button class="btn btn-lg" id="btn-start-irondome">🛡️ ACTIVATE DEFENSE GRID</button>
+        </div>
+      `;
+    } else if (mode === 'spaceops') {
+      const sp = progression.data.spaceOps || {};
+      bodyHtml = `
+        <div class="stage-list">
+          <div class="stage-card spaceop-card" data-spaceop="orbital">
+            <div class="stage-num">S1</div>
+            <div class="stage-info">
+              <div class="stage-title-row">
+                <h3>Orbital Satellite Deployment</h3>
+                <div class="stage-badges">
+                  <span class="pill-day">🛰️ SPACE</span>
+                  ${sp.orbital ? '<span class="pill-day" style="background:rgba(46,160,67,0.25);color:#4ade80;">✓ COMPLETED</span>' : ''}
+                </div>
+              </div>
+              <p>Design a multi-stage orbital launcher (all parts unlocked, unlimited budget) and reach 2,600m altitude with ≥160 m/s horizontal velocity to deploy a communications satellite!</p>
+              <div class="stage-meta">
+                <span>🎯 Orbit Altitude ≥ 2600m</span>
+                <span>⚡ Horizontal Speed ≥ 160</span>
+              </div>
+            </div>
+            <button class="btn btn-select">LAUNCH</button>
+          </div>
+
+          <div class="stage-card spaceop-card" data-spaceop="landing">
+            <div class="stage-num">S2</div>
+            <div class="stage-info">
+              <div class="stage-title-row">
+                <h3>Propulsive Booster Landing</h3>
+                <div class="stage-badges">
+                  <span class="pill-night">🔥 SUICIDE BURN</span>
+                  ${sp.landing ? '<span class="pill-day" style="background:rgba(46,160,67,0.25);color:#4ade80;">✓ COMPLETED</span>' : ''}
+                </div>
+              </div>
+              <p>SpaceX-style Stage-1 recovery! Start falling from 1,220m altitude and use gimbal steering [A/D] + retro-burn [SPACE] to touch down softly right on the Landing Pad (0m).</p>
+              <div class="stage-meta">
+                <span>🎯 Soft Touchdown at 0m Pad</span>
+                <span>🔥 Retro-Burn Recovery</span>
+              </div>
+            </div>
+            <button class="btn btn-select">DROP IN</button>
+          </div>
         </div>
       `;
     } else {
@@ -162,8 +222,10 @@ export class UIManager {
 
         <div class="mode-tabs">
           <button class="mode-tab ${mode === 'campaign' ? 'active' : ''}" data-mode="campaign">🎖️ CAMPAIGN</button>
-          <button class="mode-tab ${mode === 'sandbox' ? 'active' : ''}" data-mode="sandbox">🛠️ SANDBOX (FREE)</button>
-          <button class="mode-tab ${mode === 'endless' ? 'active' : ''}" data-mode="endless">♾️ ENDLESS STRIKE</button>
+          <button class="mode-tab ${mode === 'sandbox' ? 'active' : ''}" data-mode="sandbox">🛠️ SANDBOX</button>
+          <button class="mode-tab ${mode === 'endless' ? 'active' : ''}" data-mode="endless">♾️ ENDLESS</button>
+          <button class="mode-tab ${mode === 'irondome' ? 'active' : ''}" data-mode="irondome">🛡️ IRON DOME</button>
+          <button class="mode-tab ${mode === 'spaceops' ? 'active' : ''}" data-mode="spaceops">🛰️ SPACE OPS</button>
         </div>
 
         ${bodyHtml}
@@ -187,7 +249,24 @@ export class UIManager {
       });
     }
 
-    this.selectScreen.querySelectorAll('.stage-card').forEach(card => {
+    const ironDomeBtn = this.selectScreen.querySelector('#btn-start-irondome');
+    if (ironDomeBtn) {
+      ironDomeBtn.addEventListener('click', () => {
+        sound.init();
+        sound.playClick();
+        this.onAction('startIronDome');
+      });
+    }
+
+    this.selectScreen.querySelectorAll('.spaceop-card').forEach(card => {
+      card.addEventListener('click', () => {
+        sound.init();
+        sound.playClick();
+        this.onAction('startSpaceOp', card.getAttribute('data-spaceop'));
+      });
+    });
+
+    this.selectScreen.querySelectorAll('.stage-card:not(.spaceop-card)').forEach(card => {
       card.addEventListener('click', () => {
         sound.init();
         sound.playClick();
@@ -566,6 +645,17 @@ export class UIManager {
       this.hudExtraStat.style.display = 'block';
       this.hudExtraStat.style.color = '#fde047';
       this.hudExtraStat.textContent = `SCORE: ${extra.endlessScore}`;
+    } else if (extra.mode === 'spaceops' && extra.spaceOpType === 'orbital') {
+      this.hudExtraStat.style.display = 'block';
+      const vxAbs = Math.round(Math.abs(rocket.vx));
+      this.hudExtraStat.style.color = vxAbs >= 160 ? '#4ade80' : '#38bdf8';
+      this.hudExtraStat.textContent = `ORBIT VX: ${vxAbs} / 160`;
+    } else if (extra.mode === 'spaceops' && extra.spaceOpType === 'landing') {
+      this.hudExtraStat.style.display = 'block';
+      const padOff = Math.round(rocket.x);
+      const tiltDeg = Math.round((rocket.angle * 180) / Math.PI);
+      this.hudExtraStat.style.color = Math.abs(padOff) <= 95 ? '#4ade80' : '#f59e0b';
+      this.hudExtraStat.textContent = `PAD: ${padOff >= 0 ? '+' : ''}${padOff}m • TILT: ${tiltDeg}°`;
     } else if (rocket.seekerLocked) {
       this.hudExtraStat.style.display = 'block';
       this.hudExtraStat.style.color = '#10b981';
@@ -607,31 +697,95 @@ export class UIManager {
     }
   }
 
+  renderIronDomeHUD() {
+    this.ironDomeScreen.innerHTML = `
+      <div class="hud-top">
+        <div class="hud-box fuel-box">
+          <div class="hud-label">CITY INTEGRITY</div>
+          <div class="fuel-bar-wrap">
+            <div class="fuel-bar-fill" id="id-hp-fill" style="width:100%;"></div>
+          </div>
+          <div class="fuel-text" id="id-hp-text">100%</div>
+        </div>
+
+        <div class="hud-box radar-box" style="text-align:center;">
+          <div class="hud-label" id="id-wave-label">IRON DOME // WAVE 1</div>
+          <div class="target-distance" id="id-score-text" style="font-size:15px;">SCORE: 0 • INTERCEPTS: 0</div>
+        </div>
+
+        <div class="hud-box telemetry-hud">
+          <div>TAMIR AMMO: <strong id="id-ammo" style="color:#38bdf8;">12 / 12</strong></div>
+          <div>THREATS: <strong id="id-threats" style="color:#f85149;">0</strong></div>
+        </div>
+      </div>
+
+      <div class="hud-bottom">
+        <div class="pill-controls">
+          <span>🎯 <strong>CLICK / TAP</strong> anywhere in the night sky to launch Tamir Interceptors!</span>
+        </div>
+        <div class="hud-action-buttons interactive">
+          <button class="btn btn-secondary btn-abort" id="btn-id-exit">◀ MENU</button>
+        </div>
+      </div>
+    `;
+
+    this.ironDomeScreen.querySelector('#btn-id-exit').addEventListener('click', () => {
+      sound.playClick();
+      this.onAction('backToSelect');
+    });
+
+    this.idHpFill = this.ironDomeScreen.querySelector('#id-hp-fill');
+    this.idHpText = this.ironDomeScreen.querySelector('#id-hp-text');
+    this.idWaveLabel = this.ironDomeScreen.querySelector('#id-wave-label');
+    this.idScoreText = this.ironDomeScreen.querySelector('#id-score-text');
+    this.idAmmo = this.ironDomeScreen.querySelector('#id-ammo');
+    this.idThreats = this.ironDomeScreen.querySelector('#id-threats');
+  }
+
+  updateIronDomeHUD(ironDome) {
+    if (!this.idHpFill) return;
+    this.idHpFill.style.width = `${ironDome.cityHp}%`;
+    this.idHpFill.style.background = ironDome.cityHp < 35 ? '#f85149' : ironDome.cityHp < 65 ? '#e3b341' : '#2ea043';
+    this.idHpText.textContent = `${ironDome.cityHp}%`;
+    this.idWaveLabel.textContent = `IRON DOME // WAVE ${ironDome.wave}`;
+    this.idScoreText.textContent = `SCORE: ${ironDome.score} • INTERCEPTS: ${ironDome.intercepts}`;
+    this.idAmmo.textContent = `${ironDome.ammo} / ${ironDome.maxAmmo}`;
+    this.idThreats.textContent = `${ironDome.threats.length}`;
+  }
+
   showResultModal(isWin, stage, reason = '', meta = {}) {
     this.resultModal.style.display = 'flex';
     const isEndless = meta.mode === 'endless';
+    const isIronDome = meta.mode === 'irondome';
+    const isSpaceOps = meta.mode === 'spaceops';
     const starsHtml = (isWin && meta.mode === 'campaign')
       ? `<div class="result-stars">${renderStars(meta.stars || 1)}</div>`
       : '';
     const scoreHtml = isEndless
       ? `<div class="endless-result-score">FINAL SCORE: <strong>${meta.endlessScore}</strong> ${meta.isNewRecord ? '🏆 NEW BEST!' : `(Best: ${meta.endlessBest})`}</div>`
+      : isIronDome
+      ? `<div class="endless-result-score">WAVE ${meta.wave} • SCORE: <strong>${meta.score}</strong> (${meta.intercepts} Intercepts) ${meta.isNewRecord ? '🏆 NEW BEST!' : `(Best: ${meta.bestScore})`}</div>`
       : '';
+
+    const titleText = isWin
+      ? (isSpaceOps ? 'SPACE OP ACCOMPLISHED!' : 'ALL TARGETS DESTROYED!')
+      : (isIronDome ? 'DEFENSE GRID BREACHED' : 'ROCKET DESTROYED');
 
     this.resultModal.innerHTML = `
       <div class="panel result-panel ${isWin ? 'win-theme' : 'lose-theme'}">
-        <div class="result-badge">${isWin ? 'MISSION ACCOMPLISHED' : (isEndless ? 'ENDLESS RUN ENDED' : 'MISSION FAILED')}</div>
-        <h2 class="result-title">${isWin ? 'ALL TARGETS DESTROYED!' : 'ROCKET DESTROYED'}</h2>
+        <div class="result-badge">${isWin ? 'MISSION ACCOMPLISHED' : (isEndless ? 'ENDLESS RUN ENDED' : isIronDome ? 'IRON DOME REPORT' : 'MISSION FAILED')}</div>
+        <h2 class="result-title">${titleText}</h2>
         ${starsHtml}
         ${scoreHtml}
         <p class="result-desc">
-          ${isWin ? `Objective in ${stage.name} neutralized! Total build cost: $${meta.cost || 0}.` : reason || 'The rocket was destroyed.'}
+          ${isWin ? `Objective in ${stage.name} completed!` : reason || 'The mission failed.'}
         </p>
 
         <div class="result-actions">
-          <button class="btn btn-secondary" id="modal-btn-hangar">BLUEPRINT HANGAR</button>
+          <button class="btn btn-secondary" id="modal-btn-hangar">${isIronDome ? '◀ MAIN MENU' : 'BLUEPRINT HANGAR'}</button>
           ${isWin
-            ? '<button class="btn" id="modal-btn-next">NEXT SECTOR ▶</button>'
-            : '<button class="btn btn-danger" id="modal-btn-retry">RETRY LAUNCH</button>'}
+            ? `<button class="btn" id="modal-btn-next">${isSpaceOps ? '◀ MAIN MENU' : 'NEXT SECTOR ▶'}</button>`
+            : `<button class="btn btn-danger" id="modal-btn-retry">${isIronDome ? '🛡️ DEFEND AGAIN' : 'RETRY LAUNCH'}</button>`}
         </div>
       </div>
     `;

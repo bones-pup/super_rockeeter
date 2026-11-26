@@ -20,6 +20,10 @@ window.addEventListener('DOMContentLoaded', () => {
     } else if (screen === 'play') {
       game.enterBuildStage();
       game.startFlight();
+    } else if (screen === 'irondome') {
+      game.startIronDome();
+    } else if (screen === 'landing') {
+      game.handleUIAction('startSpaceOp', 'landing');
     }
   }
 });
