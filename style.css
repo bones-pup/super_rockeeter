@@ -965,3 +965,13 @@ kbd {
 .result-actions .btn {
   flex: 1;
 }
+
+.btn-mirv {
+  background: #ea580c;
+  color: #ffffff;
+  font-weight: 800;
+}
+
+.btn-mirv:hover:not(:disabled) {
+  background: #f97316;
+}

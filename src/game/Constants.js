@@ -45,6 +45,36 @@ export const PART_CATALOG = [
     fuel: 0, thrust: 0, lift: 0
   },
   {
+    id: 'b1_ballistic',
+    code: 'b1',
+    category: 'head',
+    name: 'Ballistic Nose (Unguided)',
+    desc: 'Fire-and-forget! No mid-air steering, auto-burns fuel. On Artillery fires a 5x MLRS Salvo!',
+    w: 1, h: 2, cost: 60, unlockStars: 0,
+    mass: 6, turnSpeed: 0, drag: 0.996,
+    fuel: 0, thrust: 0, lift: 0, guidance: 'ballistic', blastBonus: 15
+  },
+  {
+    id: 'b1_seeker',
+    code: 'b1',
+    category: 'head',
+    name: 'Smart Seeker Head',
+    desc: 'Autonomous IR/Radar homing! Locks onto targets & moving tanks automatically.',
+    w: 1, h: 2, cost: 220, unlockStars: 1,
+    mass: 11, turnSpeed: 3.8, drag: 0.994,
+    fuel: 0, thrust: 0, lift: 0, guidance: 'seeker', blastBonus: 18
+  },
+  {
+    id: 'b1_mirv',
+    code: 'b1',
+    category: 'head',
+    name: 'MIRV Cluster Warhead',
+    desc: 'Press [C] mid-flight to split into 5 independent homing reentry warheads!',
+    w: 1, h: 2, cost: 340, unlockStars: 2,
+    mass: 18, turnSpeed: 3.0, drag: 0.991,
+    fuel: 0, thrust: 0, lift: 0, mirvCount: 5, blastBonus: 20
+  },
+  {
     id: 'b1_warhead',
     code: 'b1',
     category: 'head',
@@ -283,6 +313,23 @@ export const STAGES = [
   },
   {
     id: 5,
+    name: 'Sector Sigma: Armored Convoy',
+    targetLabel: '2x Moving Command Tanks',
+    desc: 'Moving armored convoy! Intercept BOTH patrolling Command Tanks across the valley.',
+    budget: 1450,
+    timeOfDay: 'day',
+    targetDistance: 5200,
+    targets: [
+      { type: 'convoy', x: 4200, minX: 3600, maxX: 4850 },
+      { type: 'convoy', x: 5100, minX: 4550, maxX: 5750 }
+    ],
+    defenderCount: 5,
+    defenderFirerate: 2.3,
+    missileSpeed: 255,
+    wind: 16
+  },
+  {
+    id: 6,
     name: 'Sector Omega: Fortress Core',
     targetLabel: 'Nuclear Reactor',
     desc: 'Final 7.5km deep-strike mission defended by 8 heavy SAM & AA batteries.',

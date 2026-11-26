@@ -50,6 +50,11 @@ export class Rocket {
     this.liftCoeff = 0;
     this.blastBonus = 0;
     this.hasNuke = false;
+    this.mirvCount = 0;
+    this.mirvDeployed = false;
+    this.guidanceMode = 'manual'; // 'manual' | 'ballistic' | 'seeker'
+    this.seekerLocked = false;
+    this.justLaunched = false;
     this.separatorCount = 0;
     this.bottomOffset = 60;
     this.hitRadius = 20;
@@ -181,12 +186,19 @@ export class Rocket {
     this.fuel = preserveFuelRatio ? Math.min(this.maxFuel, Math.max(this.maxFuel * 0.75, this.maxFuel * prevRatio)) : this.maxFuel;
     this.burnRate = stats.burnRate;
     this.totalMass = Math.max(12, stats.mass);
+    this.mass = this.totalMass;
     this.thrustPower = stats.thrust;
+    this.thrust = this.thrustPower;
     this.turnRate = stats.turnSpeed;
     this.dragCoeff = stats.drag;
+    this.drag = this.dragCoeff;
     this.liftCoeff = stats.lift;
     this.blastBonus = stats.blastBonus;
     this.hasNuke = stats.hasNuke;
+    this.mirvCount = stats.mirvCount || 0;
+    this.mirvDeployed = false;
+    this.guidanceMode = stats.guidanceMode || 'manual';
+    this.seekerLocked = false;
     this.separatorCount = stats.separatorCount;
     if (!preserveFuelRatio) {
       this.flareCharges = stats.flareCharges;
@@ -445,7 +457,9 @@ export class Rocket {
     this.syncMesh();
   }
 
-  update(dt, inputState, wind = 0, launcher = null) {
+  update(dt, inputState, wind = 0, launcher = null, activeTarget = null) {
+    this.justLaunched = false;
+    this.seekerLocked = false;
     // Always update tumbling detached stages against varied terrain
     for (let i = this.detachedStages.length - 1; i >= 0; i--) {
       const ds = this.detachedStages[i];
@@ -516,6 +530,7 @@ export class Rocket {
       if (inputState.boost && this.fuel > 0 && this.nozzles.length > 0) {
         this.mountedOnLauncher = false;
         this.hasLaunched = true;
+        this.justLaunched = true;
         this.throttle = 0.65;
 
         // Apply launcher boost kick (Artillery rail / Silo cold-launch / EM Railgun slingshot!)
@@ -540,22 +555,47 @@ export class Rocket {
     // Atmospheric density thins gradually across realistic tall sky (0 -> 4500m)
     const airDensity = Math.exp(-Math.max(0, this.y - surfaceY) / 1400);
 
-    // 1. Realistic Rotational Inertia & Gimbal Torque (A / D)
-    const turnInput = (inputState.left ? 1 : 0) - (inputState.right ? 1 : 0);
+    // 1. Guidance & Rotational Inertia (Manual vs Unguided Ballistic vs Autonomous Smart Seeker!)
+    const isBallistic = this.guidanceMode === 'ballistic';
+    const isSeeker = this.guidanceMode === 'seeker';
+    let turnInput = isBallistic ? 0 : ((inputState.left ? 1 : 0) - (inputState.right ? 1 : 0));
     const inertiaFactor = Math.max(0.45, Math.min(1.6, 52 / this.totalMass));
+
+    // Autonomous Smart Seeker Homing (locks onto nearest target / moving Command Tank!)
+    let seekerWantsThrust = false;
+    if (isSeeker && !onGround && activeTarget && !activeTarget.isDestroyed) {
+      const dx = activeTarget.targetCenter.x - this.x;
+      const dy = activeTarget.targetCenter.y - this.y;
+      const distToTarget = Math.hypot(dx, dy);
+      if ((this.y - surfaceY) > 130 || distToTarget < 2800) {
+        this.seekerLocked = true;
+        if (turnInput === 0) {
+          // Slight arc loft when far, direct dive when close
+          const loftY = distToTarget > 900 ? Math.min(420, distToTarget * 0.22) : 0;
+          const desiredAngle = Math.atan2(-dx, dy + loftY);
+          let diff = desiredAngle - this.angle;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          turnInput = Math.max(-1, Math.min(1, diff * 2.4));
+          seekerWantsThrust = Math.abs(diff) < 0.65 && this.fuel > 0;
+        }
+      }
+    }
+
     if (!onGround || inputState.boost) {
       this.angularVelocity += turnInput * this.turnRate * inertiaFactor * dt * 6.8;
     }
 
-    // Aerodynamic Weathervane Stability: wings naturally align nose toward velocity in lower atmosphere!
+    // Aerodynamic Weathervane Stability: wings (or ballistic fins) align nose toward velocity!
     const speed = Math.hypot(this.vx, this.vy);
-    if (!onGround && speed > 85 && airDensity > 0.12 && this.liftCoeff > 0) {
+    const effectiveLift = isBallistic ? Math.max(85, this.liftCoeff) : this.liftCoeff;
+    if (!onGround && speed > 85 && airDensity > 0.12 && effectiveLift > 0) {
       const progradeAngle = Math.atan2(-this.vx, this.vy);
       let angleDiff = progradeAngle - this.angle;
       while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
       while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
-      const aeroTorque = Math.sin(angleDiff) * (this.liftCoeff / 90) * airDensity * Math.min(1.4, speed / 320);
-      this.angularVelocity += aeroTorque * dt * 3.8;
+      const aeroTorque = Math.sin(angleDiff) * (effectiveLift / 90) * airDensity * Math.min(1.4, speed / 320);
+      this.angularVelocity += aeroTorque * dt * (isBallistic ? 4.8 : 3.8);
     }
 
     // Smooth rotational damping (heavier feel, less twitchy)
@@ -563,8 +603,9 @@ export class Rocket {
     this.angularVelocity = Math.max(-3.6, Math.min(3.6, this.angularVelocity));
     this.angle += this.angularVelocity * dt;
 
-    // 2. Smooth Engine Throttle Spool-Up (SPACE)
-    const wantsThrust = inputState.boost && this.fuel > 0 && this.nozzles.length > 0;
+    // 2. Smooth Engine Throttle Spool-Up (SPACE, or Auto-Burn for Ballistic / Seeker!)
+    const autoBurn = (isBallistic && this.hasLaunched) || seekerWantsThrust;
+    const wantsThrust = (inputState.boost || autoBurn) && this.fuel > 0 && this.nozzles.length > 0;
     if (wantsThrust) {
       this.throttle = Math.min(1.0, this.throttle + dt * 6.5);
       this.hasLaunched = true;

@@ -10,6 +10,8 @@ import { UIManager } from '../ui/UI.js';
 import { sound } from '../engine/Sound.js';
 import { terrain } from './Terrain.js';
 import { progression } from './Progression.js';
+import { WorldEntityManager } from './WorldEntities.js';
+import { MirvWarhead, SalvoRocket, TrajectoryPreview } from './Ordnance.js';
 
 export const GAME_STATE = {
   SELECT_STAGE: 'SELECT_STAGE',
@@ -28,6 +30,12 @@ export class Game {
     this.particles = new ParticleSystem(this.renderer.scene);
     this.launcher = new LaunchPlatform(this.renderer.scene, this.particles);
     this.rocket = new Rocket(this.renderer.scene, this.particles);
+    this.worldEntities = new WorldEntityManager(this.renderer.scene, this.particles);
+    this.trajectoryPreview = new TrajectoryPreview(this.renderer.scene);
+
+    this.mirvWarheads = [];
+    this.salvoRockets = [];
+    this.salvoQueue = [];
 
     this.defenders = [];
     this.targets = [];
@@ -90,6 +98,11 @@ export class Game {
       if ((code === 'KeyF' || key === 'f') && !e.repeat) {
         if (this.state === GAME_STATE.PLAYING) {
           this.triggerFlare();
+        }
+      }
+      if ((code === 'KeyC' || key === 'c') && !e.repeat) {
+        if (this.state === GAME_STATE.PLAYING) {
+          this.triggerMirvSplit();
         }
       }
     }, { passive: false });
@@ -183,6 +196,8 @@ export class Game {
       this.triggerDetach();
     } else if (action === 'flare') {
       this.triggerFlare();
+    } else if (action === 'mirvSplit') {
+      this.triggerMirvSplit();
     } else if (action === 'launch' || action === 'retryLaunch') {
       this.startFlight();
     } else if (action === 'backToSelect') {
@@ -301,11 +316,21 @@ export class Game {
     this.renderer.setCameraTarget(100, 200);
     this.renderer.setTargetZoom(1.0);
 
-    // 3. Spawn Target(s)
+    // 3. Spawn Target(s) (Static Facilities OR Moving Armored Convoy!)
     for (const tCfg of stageTargets) {
-      const gx = tCfg.x;
-      const gy = tCfg.type === 'satellite' ? (terrain.getHeight(gx) + tCfg.yOffset) : terrain.getHeight(gx);
-      this.targets.push(new TargetStation(this.renderer.scene, this.particles, gx, gy, tCfg.type));
+      if (tCfg.type === 'convoy') {
+        const tank = this.worldEntities.spawnConvoyTarget(
+          tCfg.x,
+          tCfg.minX ?? (tCfg.x - 500),
+          tCfg.maxX ?? (tCfg.x + 500),
+          isNight
+        );
+        this.targets.push(tank);
+      } else {
+        const gx = tCfg.x;
+        const gy = tCfg.type === 'satellite' ? (terrain.getHeight(gx) + tCfg.yOffset) : terrain.getHeight(gx);
+        this.targets.push(new TargetStation(this.renderer.scene, this.particles, gx, gy, tCfg.type));
+      }
     }
 
     // 4. Spawn alternating AA Flak Guns & SAM Missile Batteries
@@ -317,6 +342,9 @@ export class Game {
         : new DefenderBattery(this.renderer.scene, this.particles, defX, defY, this.currentStage.defenderFirerate, this.currentStage.missileSpeed, isNight);
       this.defenders.push(defender);
     });
+
+    // 5. Populate Living World (Friendly Launch Crew, Enemy Tanks, Trucks, Jeeps, Infantry!)
+    this.worldEntities.populateSector(this.currentStage, defenderXs, isNight);
 
     this.ui.showScreen('hud');
   }
@@ -332,14 +360,19 @@ export class Game {
     this.rocket.fuel = Math.min(this.rocket.maxFuel, this.rocket.fuel + this.rocket.maxFuel * 0.65);
     this.rocket.flareCharges = Math.min(6, this.rocket.flareCharges + 1);
 
-    const types = ['building', 'radar', 'reactor', 'satellite'];
+    const types = ['building', 'radar', 'convoy', 'reactor', 'satellite'];
     const tType = types[(this.endlessWave - 1) % types.length];
     const isNight = this.endlessWave % 2 === 0;
     this.renderer.setTimeOfDay(isNight ? 'night' : 'day');
 
     const tx = this.endlessNextX;
-    const ty = tType === 'satellite' ? terrain.getHeight(tx) + 850 : terrain.getHeight(tx);
-    this.targets.push(new TargetStation(this.renderer.scene, this.particles, tx, ty, tType));
+    if (tType === 'convoy') {
+      const tank = this.worldEntities.spawnConvoyTarget(tx, tx - 500, tx + 500, isNight);
+      this.targets.push(tank);
+    } else {
+      const ty = tType === 'satellite' ? terrain.getHeight(tx) + 850 : terrain.getHeight(tx);
+      this.targets.push(new TargetStation(this.renderer.scene, this.particles, tx, ty, tType));
+    }
 
     // Spawn 2 new defenders ahead
     for (let i = 1; i <= 2; i++) {
@@ -362,6 +395,13 @@ export class Game {
     this.targets = [];
     for (const d of this.defenders) d.destroy();
     this.defenders = [];
+    for (const m of this.mirvWarheads) m.remove();
+    this.mirvWarheads = [];
+    for (const s of this.salvoRockets) s.remove();
+    this.salvoRockets = [];
+    this.salvoQueue = [];
+    this.trajectoryPreview.hide();
+    this.worldEntities.clear();
     this.particles.clear();
   }
 
@@ -397,7 +437,46 @@ export class Game {
     this.launcher.update(dt);
 
     if (this.state === GAME_STATE.PLAYING) {
-      this.rocket.update(dt, this.inputState, this.currentStage.wind, this.launcher);
+      const lockTarget = this.getNearestActiveTarget();
+      this.rocket.update(dt, this.inputState, this.currentStage.wind, this.launcher, lockTarget);
+      this.trajectoryPreview.update(this.rocket, this.launcher, this.currentStage.wind);
+
+      // MLRS 5x Ballistic Salvo when firing a Ballistic Nose from an Aimable Launcher!
+      if (this.rocket.justLaunched && this.rocket.guidanceMode === 'ballistic' && this.launcher.def.canAim) {
+        const baseAngle = this.launcher.aimAngle;
+        const baseBoost = Math.max(240, this.launcher.def.initialBoost || 260);
+        const spreads = [-0.055, 0.045, -0.025, 0.075];
+        spreads.forEach((sp, i) => {
+          this.salvoQueue.push({
+            delay: (i + 1) * 0.22,
+            angle: baseAngle + sp,
+            boost: baseBoost * (0.95 + i * 0.035)
+          });
+        });
+      }
+
+      // Process queued MLRS Salvo rockets
+      for (let i = this.salvoQueue.length - 1; i >= 0; i--) {
+        this.salvoQueue[i].delay -= dt;
+        if (this.salvoQueue[i].delay <= 0) {
+          const item = this.salvoQueue.splice(i, 1)[0];
+          const mt = this.launcher.getMountTransform(35);
+          this.launcher.fireLaunchFX(mt.x, mt.y);
+          this.salvoRockets.push(new SalvoRocket(
+            this.renderer.scene,
+            this.particles,
+            mt.x,
+            mt.y,
+            item.angle,
+            item.boost,
+            1.7,
+            Math.min(480, Math.max(260, (this.rocket.thrustPower / Math.max(18, this.rocket.totalMass)) * 12))
+          ));
+        }
+      }
+
+      // Update active MIRV Warheads & MLRS Salvo Rockets
+      this.updateOrdnance(dt);
 
       // Cloud Piercing Wake
       const rocketSpeed = Math.hypot(this.rocket.vx, this.rocket.vy);
@@ -509,11 +588,13 @@ export class Game {
           if (isNuke) {
             this.destroyDefendersInRadius(this.rocket.x, this.rocket.y, 1150);
             this.destroyTargetsInRadius(this.rocket.x, this.rocket.y, 820);
+            this.worldEntities.handleBlast(this.rocket.x, this.rocket.y, 1150);
             this.renderer.setTargetZoom(0.24);
             this.renderer.setCameraTarget(this.rocket.x, Math.max(580, this.rocket.y + 420));
             this.triggerNukeJuice();
           } else {
             this.destroyDefendersInRadius(target.targetCenter.x, target.targetCenter.y, 180);
+            this.worldEntities.handleBlast(target.targetCenter.x, target.targetCenter.y, 200);
             this.triggerImpactJuice(14, 'rgba(255, 240, 180, 0.72)', 0.55, 40);
           }
         }
@@ -524,12 +605,14 @@ export class Game {
         this.victory();
       }
 
-      // 4. Crash / stranded check
+      // 4. Crash / stranded check (wait if MIRV warheads or MLRS Salvo rockets are still flying!)
+      const hasActiveOrdnance = this.mirvWarheads.length > 0 || this.salvoRockets.length > 0 || this.salvoQueue.length > 0;
       const surfaceY = terrain.getHeight(this.rocket.x);
       const padY = surfaceY + (Math.abs(this.rocket.x) < 60 ? 14 : 0) + this.rocket.bottomOffset;
-      if (this.rocket.isDestroyed && this.state === GAME_STATE.PLAYING) {
-        this.handleRocketDetonation('Rocket crashed on impact.');
+      if (this.rocket.isDestroyed && !hasActiveOrdnance && this.state === GAME_STATE.PLAYING) {
+        this.handleRocketDetonation(this.rocket.mirvDeployed ? 'MIRV warheads impacted without destroying all targets.' : 'Rocket crashed on impact.');
       } else if (
+        !hasActiveOrdnance &&
         this.rocket.hasLaunched &&
         this.rocket.fuel <= 0 &&
         Math.hypot(this.rocket.vx, this.rocket.vy) < 12 &&
@@ -538,17 +621,30 @@ export class Game {
         this.gameOver('Fuel depleted before destroying all targets.');
       }
 
-      // 5. Dynamic camera tracking (never overwrite Nuke zoom-out!)
+      // 5. Dynamic camera tracking (never overwrite Nuke zoom-out! Follow MIRV/Salvo if main rocket is done!)
       if (this.state === GAME_STATE.PLAYING) {
-        const speed = Math.hypot(this.rocket.vx, this.rocket.vy);
-        const lookAheadX = Math.max(-180, Math.min(260, this.rocket.vx * 0.42));
-        const lookAheadY = Math.max(-80, Math.min(180, this.rocket.vy * 0.3));
-        this.renderer.setCameraTarget(
-          this.rocket.x + 110 + lookAheadX,
-          Math.max(200, this.rocket.y + 50 + lookAheadY)
-        );
-        const zoomOut = Math.min(0.32, (speed / 1600) + Math.max(0, (this.rocket.y - 220) / 3000));
-        this.renderer.setTargetZoom(1.0 - zoomOut);
+        if (this.rocket.isDestroyed && this.mirvWarheads.length > 0) {
+          let cx = 0, cy = 0;
+          for (const m of this.mirvWarheads) { cx += m.x; cy += m.y; }
+          cx /= this.mirvWarheads.length;
+          cy /= this.mirvWarheads.length;
+          this.renderer.setCameraTarget(cx + 80, Math.max(220, cy));
+          this.renderer.setTargetZoom(0.62);
+        } else if (this.rocket.isDestroyed && this.salvoRockets.length > 0) {
+          const lead = this.salvoRockets[0];
+          this.renderer.setCameraTarget(lead.x + 100, Math.max(220, lead.y));
+          this.renderer.setTargetZoom(0.72);
+        } else {
+          const speed = Math.hypot(this.rocket.vx, this.rocket.vy);
+          const lookAheadX = Math.max(-180, Math.min(260, this.rocket.vx * 0.42));
+          const lookAheadY = Math.max(-80, Math.min(180, this.rocket.vy * 0.3));
+          this.renderer.setCameraTarget(
+            this.rocket.x + 110 + lookAheadX,
+            Math.max(200, this.rocket.y + 50 + lookAheadY)
+          );
+          const zoomOut = Math.min(0.32, (speed / 1600) + Math.max(0, (this.rocket.y - 220) / 3000));
+          this.renderer.setTargetZoom(1.0 - zoomOut);
+        }
       }
 
       // 6. HUD Update
@@ -567,6 +663,10 @@ export class Game {
           endlessScore: this.endlessScore
         }
       );
+    }
+
+    if (this.state === GAME_STATE.PLAYING || this.state === GAME_STATE.VICTORY || this.state === GAME_STATE.GAME_OVER) {
+      this.worldEntities.update(dt, this.rocket);
     }
 
     this.particles.update(dt);
@@ -601,6 +701,102 @@ export class Game {
     this.rocket.deployFlares();
   }
 
+  triggerMirvSplit() {
+    if (this.state !== GAME_STATE.PLAYING) return;
+    if (this.rocket.isDestroyed || this.rocket.mountedOnLauncher) return;
+    if (this.rocket.mirvCount <= 0 || this.rocket.mirvDeployed) return;
+
+    this.rocket.mirvDeployed = true;
+    const count = this.rocket.mirvCount;
+    const baseAngle = Math.atan2(-this.rocket.vx, this.rocket.vy);
+    const baseSpeed = Math.max(240, Math.hypot(this.rocket.vx, this.rocket.vy));
+
+    // Fairing separation flash + puff!
+    sound.playDetach();
+    this.renderer.addShake(6, 12, 7);
+    this.particles.emitFirePuff(this.rocket.x, this.rocket.y, 0, 0, 14, 48, 0.22, 0xfbbf24, 0.9);
+    for (let i = 0; i < count; i++) {
+      const spread = (i - (count - 1) / 2) * 0.24;
+      const a = baseAngle + spread;
+      const spd = baseSpeed * (0.94 + Math.abs(spread) * 0.22);
+      const vx = -Math.sin(a) * spd + (i - (count - 1) / 2) * 38;
+      const vy = Math.cos(a) * spd + 25;
+      this.mirvWarheads.push(new MirvWarhead(this.renderer.scene, this.particles, this.rocket.x, this.rocket.y, vx, vy));
+    }
+
+    // Retire spent carrier bus cleanly without failing the mission while MIRVs fly!
+    this.rocket.isDestroyed = true;
+    this.rocket.mesh.visible = false;
+    sound.stopThrust();
+  }
+
+  updateOrdnance(dt) {
+    const checkOrdnanceHits = (proj) => {
+      // Check against Targets
+      for (const target of this.targets) {
+        if (target.isDestroyed) continue;
+        const d = Math.hypot(proj.x - target.targetCenter.x, proj.y - target.targetCenter.y);
+        if (d < target.hitRadius + proj.hitRadius + 16) {
+          proj.detonate();
+          target.destroy();
+          this.destroyDefendersInRadius(proj.x, proj.y, proj.blastRadius);
+          this.worldEntities.handleBlast(proj.x, proj.y, proj.blastRadius);
+          this.triggerImpactJuice(10, 'rgba(255, 240, 180, 0.5)', 0.4, 20);
+          if (this.gameMode === 'endless') {
+            this.spawnNextEndlessWave();
+          }
+          return true;
+        }
+      }
+      // Check against Defenders
+      for (const def of this.defenders) {
+        if (def.isDestroyed) continue;
+        const d = Math.hypot(proj.x - def.x, proj.y - (def.y + 42));
+        if (d < def.hitRadius + proj.hitRadius) {
+          proj.detonate();
+          def.explode();
+          this.worldEntities.handleBlast(proj.x, proj.y, proj.blastRadius);
+          this.renderer.addShake(7, 14, 7);
+          return true;
+        }
+      }
+      return false;
+    };
+
+    for (let i = this.mirvWarheads.length - 1; i >= 0; i--) {
+      const m = this.mirvWarheads[i];
+      m.update(dt, this.currentStage.wind, this.targets, this.defenders);
+      if (!m.isDead) {
+        checkOrdnanceHits(m);
+      } else {
+        // Terrain impact splash damage!
+        this.destroyDefendersInRadius(m.x, m.y, m.blastRadius);
+        this.destroyTargetsInRadius(m.x, m.y, m.blastRadius * 0.72);
+        this.worldEntities.handleBlast(m.x, m.y, m.blastRadius);
+        this.renderer.addShake(6, 14, 7);
+      }
+      if (m.isDead) {
+        this.mirvWarheads.splice(i, 1);
+      }
+    }
+
+    for (let i = this.salvoRockets.length - 1; i >= 0; i--) {
+      const s = this.salvoRockets[i];
+      s.update(dt, this.currentStage.wind);
+      if (!s.isDead) {
+        checkOrdnanceHits(s);
+      } else {
+        this.destroyDefendersInRadius(s.x, s.y, s.blastRadius);
+        this.destroyTargetsInRadius(s.x, s.y, s.blastRadius * 0.7);
+        this.worldEntities.handleBlast(s.x, s.y, s.blastRadius);
+        this.renderer.addShake(5, 12, 7);
+      }
+      if (s.isDead) {
+        this.salvoRockets.splice(i, 1);
+      }
+    }
+  }
+
   destroyDefendersInRadius(bx, by, radius) {
     for (const def of this.defenders) {
       if (def.isDestroyed) continue;
@@ -628,6 +824,7 @@ export class Game {
       this.triggerNukeJuice();
       this.destroyDefendersInRadius(this.rocket.x, this.rocket.y, 1150);
       this.destroyTargetsInRadius(this.rocket.x, this.rocket.y, 820);
+      this.worldEntities.handleBlast(this.rocket.x, this.rocket.y, 1150);
 
       if (this.gameMode !== 'endless' && this.targets.length > 0 && this.targets.every(t => t.isDestroyed)) {
         this.victory();
@@ -635,7 +832,9 @@ export class Game {
       }
       this.gameOver('Thermonuclear warhead detonated before destroying all targets.');
     } else {
-      this.destroyDefendersInRadius(this.rocket.x, this.rocket.y, 150 + this.rocket.blastBonus);
+      const blastR = 150 + this.rocket.blastBonus;
+      this.destroyDefendersInRadius(this.rocket.x, this.rocket.y, blastR);
+      this.worldEntities.handleBlast(this.rocket.x, this.rocket.y, blastR);
       this.triggerImpactJuice(11, 'rgba(255, 130, 60, 0.55)', 0.5, 20);
       this.gameOver(failReason);
     }

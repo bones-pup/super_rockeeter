@@ -9,6 +9,15 @@ function getPartSVG(partId) {
   if (partId === 'b1_needle') {
     return `<svg viewBox="0 0 40 60" width="32" height="44"><polygon points="18,2 22,2 34,56 6,56" fill="#d9d9d9" stroke="#111" stroke-width="2"/><rect x="16" y="28" width="8" height="5" fill="#38bdf8"/></svg>`;
   }
+  if (partId === 'b1_ballistic') {
+    return `<svg viewBox="0 0 40 60" width="32" height="44"><polygon points="16,3 24,3 34,56 6,56" fill="#d9d9d9" stroke="#111" stroke-width="2"/><rect x="10" y="34" width="20" height="7" fill="#f97316"/><rect x="14" y="22" width="12" height="4" fill="#334155"/></svg>`;
+  }
+  if (partId === 'b1_seeker') {
+    return `<svg viewBox="0 0 40 60" width="32" height="44"><polygon points="15,6 25,6 34,56 6,56" fill="#d9d9d9" stroke="#111" stroke-width="2"/><circle cx="20" cy="12" r="5" fill="#10b981"/><rect x="11" y="30" width="18" height="5" fill="#38bdf8"/></svg>`;
+  }
+  if (partId === 'b1_mirv') {
+    return `<svg viewBox="0 0 40 60" width="32" height="44"><polygon points="13,5 27,5 34,56 6,56" fill="#334155" stroke="#111" stroke-width="2"/><rect x="10" y="36" width="20" height="7" fill="#f97316"/><circle cx="14" cy="24" r="2.6" fill="#fde047"/><circle cx="20" cy="24" r="2.6" fill="#fde047"/><circle cx="26" cy="24" r="2.6" fill="#fde047"/></svg>`;
+  }
   if (partId === 'b1_warhead') {
     return `<svg viewBox="0 0 40 60" width="32" height="44"><polygon points="13,5 27,5 34,56 6,56" fill="#d9d9d9" stroke="#111" stroke-width="2"/><rect x="11" y="24" width="18" height="9" fill="#f85149"/></svg>`;
   }
@@ -285,7 +294,7 @@ export class UIManager {
             <div class="controls-guide">
               <h4>CONTROLS:</h4>
               <div class="key-row"><kbd>A</kbd>/<kbd>D</kbd> Steer / Aim Rail • <kbd>SPACE</kbd> Boost</div>
-              <div class="key-row"><kbd>E</kbd> Detach Stage • <kbd>F</kbd> Deploy Flares</div>
+              <div class="key-row"><kbd>E</kbd> Detach • <kbd>F</kbd> Flare • <kbd>C</kbd> MIRV Split</div>
             </div>
           </div>
 
@@ -393,9 +402,18 @@ export class UIManager {
     }
 
     const twrColor = stats.twr >= 1.2 ? '#2ea043' : stats.twr >= 0.9 ? '#e3b341' : '#f85149';
+    const guidanceLabel = stats.mirvCount > 0
+      ? `MIRV (${stats.mirvCount}x)`
+      : stats.guidanceMode === 'seeker' ? 'Smart Seeker'
+      : stats.guidanceMode === 'ballistic' ? 'Ballistic / Salvo'
+      : 'Manual';
+    const guidanceColor = stats.mirvCount > 0 ? '#f97316'
+      : stats.guidanceMode === 'seeker' ? '#10b981'
+      : stats.guidanceMode === 'ballistic' ? '#f59e0b'
+      : '#38bdf8';
 
     box.innerHTML = `
-      <div class="stat-line"><span>Parts / Nozzles</span><strong>${itemCount} / ${stats.nozzleCount}</strong></div>
+      <div class="stat-line"><span>Guidance</span><strong style="color:${guidanceColor};">${guidanceLabel}</strong></div>
       <div class="stat-line"><span>Mass / Fuel</span><strong>${stats.mass}kg • <span style="color:#38bdf8;">${stats.fuel}L</span></strong></div>
       <div class="stat-line"><span>Thrust-to-Weight</span><strong style="color:${twrColor};">${stats.twr.toFixed(2)} TWR</strong></div>
       <div class="stat-line"><span>Turn / Flares</span><strong>${stats.turnSpeed.toFixed(1)} • ${stats.flareCharges}x</strong></div>
@@ -457,9 +475,11 @@ export class UIManager {
           <span><kbd>SPACE</kbd> Boost</span>
           <span><kbd>E</kbd> Detach</span>
           <span><kbd>F</kbd> Flare</span>
+          <span><kbd>C</kbd> MIRV</span>
         </div>
 
         <div class="hud-action-buttons interactive">
+          <button class="btn btn-mirv" id="btn-hud-mirv" style="display:none;">☄️ SPLIT [C]</button>
           <button class="btn btn-flare" id="btn-hud-flare" style="display:none;">✨ FLARE [F]</button>
           <button class="btn btn-detach" id="btn-hud-detach" style="display:none;">⚡ DETACH [E]</button>
           <button class="btn btn-secondary" id="btn-hud-left">◀</button>
@@ -485,6 +505,12 @@ export class UIManager {
     this.flareBtn.addEventListener('click', (e) => {
       e.target.blur();
       this.onAction('flare');
+    });
+
+    this.mirvBtn = this.hudScreen.querySelector('#btn-hud-mirv');
+    this.mirvBtn.addEventListener('click', (e) => {
+      e.target.blur();
+      this.onAction('mirvSplit');
     });
 
     const bindHoldBtn = (selector, actionName) => {
@@ -538,7 +564,16 @@ export class UIManager {
 
     if (extra.mode === 'endless') {
       this.hudExtraStat.style.display = 'block';
+      this.hudExtraStat.style.color = '#fde047';
       this.hudExtraStat.textContent = `SCORE: ${extra.endlessScore}`;
+    } else if (rocket.seekerLocked) {
+      this.hudExtraStat.style.display = 'block';
+      this.hudExtraStat.style.color = '#10b981';
+      this.hudExtraStat.textContent = '🎯 SEEKER LOCKED';
+    } else if (rocket.guidanceMode === 'ballistic' && rocket.hasLaunched) {
+      this.hudExtraStat.style.display = 'block';
+      this.hudExtraStat.style.color = '#f59e0b';
+      this.hudExtraStat.textContent = '🚀 BALLISTIC AUTO';
     } else {
       this.hudExtraStat.style.display = 'none';
     }
@@ -549,6 +584,11 @@ export class UIManager {
     if (this.flareBtn) {
       this.flareBtn.style.display = rocket.flareCharges > 0 ? 'inline-flex' : 'none';
       this.flareBtn.textContent = `✨ FLARE (${rocket.flareCharges}) [F]`;
+    }
+    if (this.mirvBtn) {
+      this.mirvBtn.style.display = (rocket.mirvCount > 0 && !rocket.mirvDeployed && rocket.hasLaunched && !rocket.isDestroyed)
+        ? 'inline-flex'
+        : 'none';
     }
 
     const progress = Math.max(0, Math.min(1, rocket.x / Math.max(1, stage.targetDistance)));

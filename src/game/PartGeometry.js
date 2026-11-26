@@ -47,7 +47,10 @@ export function createPartMesh(partId, options = {}) {
   });
 
   if (def.category === 'head') {
-    const topWidthRatio = def.id === 'b1_needle' ? 0.08 : (def.id === 'b1_warhead' || def.id === 'b1_nuke') ? 0.34 : 0.22;
+    const topWidthRatio = def.id === 'b1_needle' ? 0.08
+      : def.id === 'b1_ballistic' ? 0.14
+      : (def.id === 'b1_warhead' || def.id === 'b1_nuke' || def.id === 'b1_mirv') ? 0.34
+      : 0.22;
     const shape = new THREE.Shape();
     shape.moveTo(-width / 2, 0);
     shape.lineTo(width / 2, 0);
@@ -56,7 +59,7 @@ export function createPartMesh(partId, options = {}) {
     shape.closePath();
 
     const geo = normalizeShapeUVs(new THREE.ShapeGeometry(shape));
-    const headBaseMat = (!isGhost && def.id === 'b1_nuke') ? mats.darkMetal : bodyMat;
+    const headBaseMat = (!isGhost && (def.id === 'b1_nuke' || def.id === 'b1_mirv')) ? mats.darkMetal : bodyMat;
     const mesh = new THREE.Mesh(geo, headBaseMat);
     mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), strokeMat));
     group.add(mesh);
@@ -69,6 +72,34 @@ export function createPartMesh(partId, options = {}) {
         const band2 = new THREE.Mesh(new THREE.PlaneGeometry(width * 0.48, 8), mats.warheadRed);
         band2.position.set(0, height * 0.68, 0.15);
         group.add(band1, band2);
+      } else if (def.id === 'b1_mirv') {
+        // Cluster fairing with glowing orange/red 3-dot payload bay indicator
+        const bayBand = new THREE.Mesh(new THREE.PlaneGeometry(width * 0.74, 10), mats.srbBand);
+        bayBand.position.set(0, height * 0.3, 0.15);
+        const dotMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
+        for (const dx of [-8, 0, 8]) {
+          const d = new THREE.Mesh(new THREE.CircleGeometry(2.6, 8), dotMat);
+          d.position.set(dx, height * 0.56, 0.16);
+          group.add(d);
+        }
+        group.add(bayBand);
+      } else if (def.id === 'b1_seeker') {
+        // Emerald IR/Radar dome lens at tip + cyan sensor ring
+        const dome = new THREE.Mesh(
+          new THREE.CircleGeometry(width * 0.19, 12),
+          new THREE.MeshBasicMaterial({ color: 0x10b981 })
+        );
+        dome.position.set(0, height * 0.84, 0.16);
+        const ring = new THREE.Mesh(new THREE.PlaneGeometry(width * 0.62, 6), mats.cockpitGlass);
+        ring.position.set(0, height * 0.42, 0.15);
+        group.add(dome, ring);
+      } else if (def.id === 'b1_ballistic') {
+        // Rugged olive-orange artillery rocket nose band
+        const band = new THREE.Mesh(new THREE.PlaneGeometry(width * 0.68, 9), mats.srbBand);
+        band.position.set(0, height * 0.36, 0.15);
+        const stripe = new THREE.Mesh(new THREE.PlaneGeometry(width * 0.42, 4), darkMat);
+        stripe.position.set(0, height * 0.62, 0.15);
+        group.add(band, stripe);
       } else if (def.id === 'b1_warhead') {
         const bandGeo = new THREE.PlaneGeometry(width * 0.66, 11);
         const band = new THREE.Mesh(bandGeo, mats.warheadRed);
@@ -202,6 +233,8 @@ export function analyzeBlueprint(items) {
   let blastBonus = 0;
   let flareCharges = 0;
   let hasNuke = false;
+  let mirvCount = 0;
+  let guidanceMode = 'manual'; // 'manual' | 'ballistic' | 'seeker'
   let hasHead = false;
   let hasFuel = false;
   let nozzleCount = 0;
@@ -227,6 +260,9 @@ export function analyzeBlueprint(items) {
     if (def.blastBonus) blastBonus += def.blastBonus;
     if (def.flareCharges) flareCharges += def.flareCharges;
     if (def.isNuke) hasNuke = true;
+    if (def.mirvCount) mirvCount += def.mirvCount;
+    if (def.guidance === 'seeker') guidanceMode = 'seeker';
+    else if (def.guidance === 'ballistic' && guidanceMode === 'manual') guidanceMode = 'ballistic';
 
     if (def.category === 'head') hasHead = true;
     if (def.category === 'separator') separatorCount++;
@@ -292,6 +328,8 @@ export function analyzeBlueprint(items) {
     blastBonus,
     flareCharges,
     hasNuke,
+    mirvCount,
+    guidanceMode,
     hasHead,
     hasFuel,
     nozzleCount,
